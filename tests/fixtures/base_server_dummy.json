@@ -1,0 +1,85 @@
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "dns": {
+    "servers": [
+      "localhost"
+    ]
+  },
+  "inbounds": [
+    {
+      "tag": "vpn-in",
+      "listen": "127.0.0.1",
+      "port": 10808,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {
+        "finalRules": [
+          {
+            "action": "block",
+            "ip": [
+              "geoip:private"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "tag": "block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "exit-a",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "exit-b",
+      "protocol": "freedom"
+    }
+  ],
+  "routing": {
+    "rules": [
+      {
+        "inboundTag": [
+          "dns-in"
+        ],
+        "outboundTag": "direct",
+        "ruleTag": "infra-dns"
+      }
+    ],
+    "balancers": [
+      {
+        "tag": "foreign",
+        "selector": [
+          "exit-"
+        ],
+        "fallbackTag": "block",
+        "strategy": {
+          "type": "random"
+        }
+      }
+    ]
+  },
+  "burstObservatory": {
+    "subjectSelector": [
+      "exit-"
+    ],
+    "pingConfig": {
+      "destination": "https://probe.example.invalid/generate_204",
+      "interval": "10m",
+      "timeout": "5s",
+      "connectivity": "",
+      "sampling": 2
+    }
+  }
+}

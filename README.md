@@ -40,3 +40,12 @@ Notes:
   package names) are skipped and reported in the Action log. Put Android-only rules in
   `custom_rules_v2rayng.json` (native v2rayNG format, a JSON array); they are inserted
   before the geo rules.
+
+## Xray relay (Russia-based terminating relay)
+A separate pipeline generates native Xray routing rules for a relay in Russia
+(`client → Russian Xray relay → foreign exit`): `My_Bypass_Russia_XrayRelay.json`, built by
+`build_xray_relay.py` and published by `.github/workflows/xray-relay.yml` after validation with a
+pinned Xray build. Throne and v2rayNG outputs are unaffected.
+Schema, integration steps, rule priority, geodata and limitations: see [XRAY_RELAY.md](XRAY_RELAY.md).
+
+Raw URL: `https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_XrayRelay.json`

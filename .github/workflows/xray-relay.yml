@@ -1,0 +1,166 @@
+name: Xray relay routing
+
+# Builds, validates and publishes My_Bypass_Russia_XrayRelay.json (+ .meta.json).
+# Independent of update.yml (Throne / v2rayNG outputs), which is untouched.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - build_xray_relay.py
+      - compose_xray_relay.py
+      - validate_xray_relay.py
+      - relay_rules.json
+      - custom_rules.json
+      - xray_pins.json
+      - tests/**
+      - .github/workflows/xray-relay.yml
+  workflow_dispatch:
+  schedule:
+    - cron: "47 */6 * * *"   # same six-hour cadence as update.yml, offset by 30 minutes
+
+permissions: {}
+
+# One publishing run at a time; a queued run waits instead of cancelling a run mid-publish.
+concurrency:
+  group: xray-relay-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests (conversion semantics and failure cases)
+        run: python -m unittest discover -s tests -v
+
+      # Output goes to build/ only. The published files are replaced by the publish
+      # job, and only if every step below succeeds.
+      - name: Generate relay routing
+        run: python build_xray_relay.py --out build/My_Bypass_Russia_XrayRelay.json --meta build/My_Bypass_Russia_XrayRelay.meta.json
+
+      - name: Read pins
+        id: pins
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          p = json.load(open("xray_pins.json"))
+          print("xray_repo=" + p["xray"]["repo"])
+          print("xray_tag=" + p["xray"]["tag"])
+          print("xray_commit=" + p["xray"]["commit"])
+          print("geo_repo=" + p["geodata"]["repo"])
+          print("geo_branch=" + p["geodata"]["branch"])
+          print("geo_max=" + str(p["geodata"]["max_bytes"]))
+          PY
+
+      - name: Cache pinned Xray binary
+        id: xray-cache
+        uses: actions/cache@v4
+        with:
+          path: xray-bin
+          key: xray-${{ steps.pins.outputs.xray_commit }}
+
+      # Validation tool only, never part of the routing data path: Xray is compiled from the
+      # pinned official tag and the checkout must match the pinned commit exactly.
+      - name: Fetch Xray source at pinned commit
+        if: steps.xray-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git init -q xray-src
+          git -C xray-src fetch -q --depth 1 "${{ steps.pins.outputs.xray_repo }}" "refs/tags/${{ steps.pins.outputs.xray_tag }}"
+          git -C xray-src checkout -q FETCH_HEAD
+          test "$(git -C xray-src rev-parse HEAD)" = "${{ steps.pins.outputs.xray_commit }}"
+
+      - uses: actions/setup-go@v5
+        if: steps.xray-cache.outputs.cache-hit != 'true'
+        with:
+          go-version-file: xray-src/go.mod
+          cache: false
+
+      - name: Build Xray
+        if: steps.xray-cache.outputs.cache-hit != 'true'
+        working-directory: xray-src
+        run: |
+          set -euo pipefail
+          mkdir -p ../xray-bin
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../xray-bin/xray ./main
+
+      - name: Xray version
+        run: |
+          ./xray-bin/xray version | head -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          ./xray-bin/xray version | head -1 | grep -q "$(echo '${{ steps.pins.outputs.xray_commit }}' | cut -c1-7)"
+
+      # Geodata is resolved to an immutable commit, size-bounded, and its hashes are logged:
+      # this exact pair is what the configuration is validated against.
+      - name: Fetch geodata
+        run: |
+          set -euo pipefail
+          REPO='${{ steps.pins.outputs.geo_repo }}'
+          SHA="$(git ls-remote "https://github.com/${REPO}" "refs/heads/${{ steps.pins.outputs.geo_branch }}" | cut -f1)"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          mkdir -p geo
+          for f in geoip.dat geosite.dat; do
+            curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+                 --max-time 300 --retry 3 --max-filesize '${{ steps.pins.outputs.geo_max }}' \
+                 -o "geo/$f" "https://raw.githubusercontent.com/${REPO}/${SHA}/$f"
+          done
+          { echo "Geodata: ${REPO}@${SHA}"; sha256sum geo/geoip.dat geo/geosite.dat; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate configuration with real Xray and geodata
+        run: python validate_xray_relay.py --xray ./xray-bin/xray --geo-dir geo --relay build/My_Bypass_Russia_XrayRelay.json
+
+      - name: Packet-level behaviour test (loopback only)
+        run: python tests/behavior_xray_relay.py --xray ./xray-bin/xray --geo-dir geo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xray-relay-output
+          path: build/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: xray-relay-output
+          path: build/
+
+      # Commits made with GITHUB_TOKEN do not trigger workflows, and the generated files are not
+      # in the push path filter, so publishing cannot loop. No change => no commit.
+      - name: Publish if changed
+        run: |
+          set -euo pipefail
+          cp build/My_Bypass_Russia_XrayRelay.json build/My_Bypass_Russia_XrayRelay.meta.json .
+          if [ -z "$(git status --porcelain My_Bypass_Russia_XrayRelay.json My_Bypass_Russia_XrayRelay.meta.json)" ]; then
+            echo "Published output already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add My_Bypass_Russia_XrayRelay.json My_Bypass_Russia_XrayRelay.meta.json
+          git commit -m "Update Xray relay routing"
+          # update.yml also pushes to main; rebase and retry instead of failing on a race.
+          for attempt in 1 2 3 4; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push after retries"
+          exit 1

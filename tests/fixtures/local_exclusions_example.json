@@ -1,0 +1,6 @@
+{
+  "block": [
+    {"ip": ["203.0.113.7/32"], "network": "tcp", "port": "22,2222"},
+    {"domain": ["full:mgmt.example.net"]}
+  ]
+}

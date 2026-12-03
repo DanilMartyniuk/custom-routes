@@ -1,0 +1,128 @@
+{
+  "routing": {
+    "domainStrategy": "IPOnDemand",
+    "rules": [
+      {
+        "inboundTag": [
+          "vpn-in"
+        ],
+        "ip": [
+          "0.0.0.0/8",
+          "10.0.0.0/8",
+          "100.64.0.0/10",
+          "127.0.0.0/8",
+          "169.254.0.0/16",
+          "172.16.0.0/12",
+          "192.0.0.0/24",
+          "192.0.2.0/24",
+          "192.88.99.0/24",
+          "192.168.0.0/16",
+          "198.18.0.0/15",
+          "198.51.100.0/24",
+          "203.0.113.0/24",
+          "224.0.0.0/4",
+          "240.0.0.0/4",
+          "::/128",
+          "::1/128",
+          "64:ff9b::/96",
+          "100::/64",
+          "2001::/32",
+          "2001:db8::/32",
+          "2002::/16",
+          "fc00::/7",
+          "fe80::/10",
+          "fec0::/10",
+          "ff00::/8"
+        ],
+        "outboundTag": "block",
+        "ruleTag": "relay-sec-nonpublic"
+      },
+      {
+        "inboundTag": [
+          "vpn-in"
+        ],
+        "domain": [
+          "domain:ru",
+          "domain:by",
+          "domain:xn--p1ai"
+        ],
+        "outboundTag": "direct",
+        "ruleTag": "relay-custom-1"
+      },
+      {
+        "inboundTag": [
+          "vpn-in"
+        ],
+        "domain": [
+          "domain:vdsina.com",
+          "domain:vk.com",
+          "domain:vkuseraudio.net",
+          "domain:vkuservideo.net",
+          "domain:vk-cdn.net",
+          "domain:userapi.com",
+          "domain:yandex.com",
+          "domain:yandex.net",
+          "domain:yastatic.net",
+          "domain:yadro.net",
+          "domain:yastat.net",
+          "domain:mradx.net",
+          "domain:imgsmail.net",
+          "domain:mycdn.me",
+          "domain:ok.me",
+          "domain:sberdevices.com",
+          "domain:sber.me",
+          "domain:zvuk.com",
+          "domain:tinkoff.business",
+          "domain:tbank.io",
+          "domain:f6.security",
+          "domain:alfabank.com",
+          "domain:ostrovok.com",
+          "domain:2gis.com",
+          "domain:2gis.pro",
+          "domain:cdnvideo.net",
+          "domain:cdnvideo.com",
+          "domain:edgecdn.net",
+          "domain:ngenix.net",
+          "domain:gcdn.co",
+          "domain:delivery-club.tech",
+          "domain:avito.st",
+          "domain:tvoyklass.com",
+          "domain:sunlight.net",
+          "domain:steamstatic.com",
+          "domain:steampowered.com"
+        ],
+        "outboundTag": "direct",
+        "ruleTag": "relay-custom-2"
+      },
+      {
+        "inboundTag": [
+          "vpn-in"
+        ],
+        "domain": [
+          "geosite:category-ru",
+          "geosite:ru-available-only-inside"
+        ],
+        "outboundTag": "direct",
+        "ruleTag": "relay-upstream-1"
+      },
+      {
+        "inboundTag": [
+          "vpn-in"
+        ],
+        "ip": [
+          "geoip:ru"
+        ],
+        "outboundTag": "direct",
+        "ruleTag": "relay-upstream-2"
+      },
+      {
+        "inboundTag": [
+          "vpn-in"
+        ],
+        "network": "tcp,udp",
+        "balancerTag": "foreign",
+        "ruleTag": "relay-catchall"
+      }
+    ]
+  }
+}

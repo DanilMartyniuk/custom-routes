@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "domain_strategy": "IPOnDemand",
+  "force_foreign": [],
+  "direct": [],
+  "block": [],
+  "acknowledged": {
+    "rule_sets": ["geosite-ru"]
+  }
+}

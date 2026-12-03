@@ -1,0 +1,12 @@
+{
+  "xray": {
+    "repo": "https://github.com/XTLS/Xray-core",
+    "tag": "v26.11.9",
+    "commit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
+  },
+  "geodata": {
+    "repo": "runetfreedom/russia-v2ray-rules-dat",
+    "branch": "release",
+    "max_bytes": 157286400
+  }
+}
