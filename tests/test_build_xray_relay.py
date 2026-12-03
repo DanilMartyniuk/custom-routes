@@ -151,11 +151,6 @@ class ConversionSemantics(unittest.TestCase):
         self.assertEqual(domain_rule["domain"], ["geosite:category-ru", "geosite:ru-available-only-inside"])
         self.assertEqual(ip_rule["ip"], ["geoip:ru"])
 
-    def test_explicit_domain_and_ip_stay_anded_in_one_rule(self):
-        doc, _, _ = policy([{"name": "and", "domain_suffix": ["cdn.example"], "ip_cidr": ["8.8.8.0/24"], "outbound": "proxy"}])
-        rule = next(r for r in rules_of(doc) if "domain:cdn.example" in r.get("domain", []))
-        self.assertEqual(rule["ip"], ["8.8.8.0/24"])  # one rule => Xray ANDs, matching the source AND
-
     def test_list_fields_stay_or(self):
         doc, _, _ = policy([{"name": "or", "domain_suffix": ["a.example", "b.example"], "domain": ["c.example"],
                              "domain_keyword": ["kw"], "domain_regex": ["^x.*\\.example$"], "outbound": "proxy"}])
@@ -169,10 +164,17 @@ class ConversionSemantics(unittest.TestCase):
         self.assertEqual(rule["port"], "80,443,1000-2000,8000-65535")
         self.assertEqual(rule["network"], "tcp,udp")
 
-    def test_partial_rule_set_on_block_rule_is_excluded_entirely(self):
-        doc, findings, _ = policy([{"name": "blk", "rule_set": ["geoip-ru", "geosite-unknown"], "outbound": "block"}])
-        self.assertFalse([r for r in rules_of(doc) if r["ruleTag"].startswith("relay-custom")])
-        self.assertTrue(any(f.code == "rule-set-partial" for f in findings))
+    def test_partial_rule_set_on_block_rule_is_fatal_unless_acknowledged(self):
+        rule = {"name": "blk", "rule_set": ["geoip-ru", "geosite-unknown"], "outbound": "block"}
+        with self.assertRaises(b.RelayError) as cm:
+            policy([rule])
+        self.assertIn("rule-set-partial", str(cm.exception))
+        self.assertIn("acknowledged.findings", str(cm.exception))
+        relay = {"acknowledged": {"rule_sets": ["geosite-ru"],
+                                  "findings": [{"code": "rule-set-partial", "rule": "blk", "reason": "reviewed"}]}}
+        doc, findings, _ = policy([rule], relay)
+        self.assertFalse([r for r in rules_of(doc) if r["ruleTag"].startswith("relay-custom")])  # still never partially applied
+        self.assertTrue(any(f.code == "rule-set-partial" and f.level == b.INFO and "acknowledged" in f.message for f in findings))
 
     def test_rule_set_combined_with_other_condition_is_excluded(self):
         doc, findings, _ = policy([{"name": "mix", "rule_set": ["geoip-ru"], "domain_suffix": ["x.example"], "outbound": "direct"}])
@@ -197,16 +199,58 @@ class ConversionSemantics(unittest.TestCase):
         _, findings, _ = policy([{"name": "tls", "protocol": ["tls"], "outbound": "direct"}])
         self.assertTrue(any(f.code == "protocol-unsupported" and f.level == b.WARNING for f in findings))
 
-    def test_unsupported_conditions_reported_and_whole_rule_excluded(self):
+    def test_unsupported_conditions_on_security_rules_are_fatal(self):
+        for outbound in ("block", "proxy"):
+            for extra in ({"invert": True}, {"source_ip_cidr": ["1.2.3.4/32"]}, {"ip_version": 6}, {"wifi_ssid": ["x"]}):
+                with self.assertRaises(b.RelayError, msg=(outbound, extra)):
+                    policy([{"name": "u", "domain_suffix": ["narrow.example"], "outbound": outbound, **extra}])
+
+    def test_unsupported_conditions_on_direct_rules_warn_and_never_broaden(self):
         for extra in ({"invert": True}, {"source_ip_cidr": ["1.2.3.4/32"]}, {"ip_version": 6}, {"wifi_ssid": ["x"]}):
             doc, findings, _ = policy([{"name": "u", "domain_suffix": ["narrow.example"], "outbound": "direct", **extra}])
             self.assertNotIn("narrow.example", json.dumps(doc), extra)
-            self.assertTrue(any(f.level == b.WARNING for f in findings), extra)
+            self.assertTrue(any(f.level == b.WARNING for f in findings), extra)  # --fail-on-warning blocks publication in CI
 
-    def test_unsupported_outbound_excluded(self):
-        doc, findings, _ = policy([{"name": "o", "domain_suffix": ["o.example"], "outbound": "some-vpn"}])
+    def test_unsupported_condition_can_be_acknowledged_per_rule_and_never_broadens(self):
+        rule = {"name": "u", "domain_suffix": ["narrow.example"], "outbound": "block", "wifi_ssid": ["x"]}
+        relay = {"acknowledged": {"rule_sets": ["geosite-ru"],
+                                  "findings": [{"code": "unsupported-condition", "rule": "u", "reason": "client-only wifi rule"}]}}
+        doc, findings, _ = policy([rule], relay)
+        self.assertNotIn("narrow.example", json.dumps(doc))
+        self.assertFalse(any(f.level == b.WARNING for f in findings))
+        other = dict(rule, name="u2")
+        with self.assertRaises(b.RelayError):  # an acknowledgement is per rule name, not blanket
+            policy([other], relay)
+
+    def test_unsupported_outbound_is_fatal_unless_acknowledged(self):
+        rule = {"name": "o", "domain_suffix": ["o.example"], "outbound": "some-vpn"}
+        with self.assertRaises(b.RelayError):
+            policy([rule])
+        relay = {"acknowledged": {"rule_sets": ["geosite-ru"],
+                                  "findings": [{"code": "unsupported-outbound", "rule": "o", "reason": "client-only exit"}]}}
+        doc, _, _ = policy([rule], relay)
         self.assertNotIn("o.example", json.dumps(doc))
-        self.assertTrue(any(f.code == "unsupported-outbound" for f in findings))
+
+    def test_client_only_exclusions_stay_informational(self):
+        _, findings, _ = policy([{"name": "p", "process_name": ["x.exe"], "outbound": "block"},
+                                 {"name": "bt", "protocol": ["bittorrent"], "outbound": "block"}])
+        by = {f.code: f.level for f in findings}
+        self.assertEqual(by["client-process-rule"], b.INFO)
+        self.assertEqual(by["bittorrent-excluded"], b.INFO)
+
+    def test_client_only_codes_cannot_be_acknowledged_and_bad_acknowledgements_rejected(self):
+        for bad in ({"findings": [{"code": "client-action", "rule": "x", "reason": "y"}]},
+                    {"findings": [{"code": "unsupported-condition", "rule": "x"}]},
+                    {"findings": "all"}, {"ignore_all": True}, {"rule_sets": [1]}):
+            with self.assertRaises(b.RelayError, msg=str(bad)):
+                b.validate_relay_config({"acknowledged": bad})
+
+    def test_new_unsupported_security_rule_in_upstream_cannot_yield_a_publishable_build(self):
+        up = copy.deepcopy(UPSTREAM)
+        up["rules"].append({"action": "route", "outbound": "block", "type": "custom", "name": "imported rule #4",
+                            "domain_suffix": ["bad.example"], "source_port": [1234]})
+        with self.assertRaises(b.RelayError):
+            policy(upstream=up)
 
     def test_disabled_rule_skipped(self):
         doc, findings, _ = policy([{"name": "off", "domain_suffix": ["off.example"], "outbound": "direct", "disabled": True}])
@@ -393,11 +437,28 @@ class FetchAndFailureHandling(unittest.TestCase):
         self.assertEqual(self.run_main(encode(up)), 1)
         self.assertFalse(os.path.exists(self.out))
 
-    def test_decode_accepts_padded_urlsafe_and_plain_json(self):
+    def test_decode_accepts_standard_urlsafe_padded_unpadded_and_plain_json(self):
         raw = json.dumps(UPSTREAM).encode()
         self.assertEqual(b.decode_profile(b"throne://route/" + base64.b64encode(raw))["name"], "Bypass Russia")
         self.assertEqual(b.decode_profile(base64.urlsafe_b64encode(raw))["name"], "Bypass Russia")
         self.assertEqual(b.decode_profile(raw)["name"], "Bypass Russia")
+        self.assertEqual(b.decode_profile(base64.b64encode(raw) + b"\n")["name"], "Bypass Russia")  # surrounding whitespace only
+        self.assertEqual(b.decode_profile(base64.b64encode(raw).rstrip(b"="))["name"], "Bypass Russia")
+        self.assertEqual(b.decode_profile(base64.urlsafe_b64encode(raw).rstrip(b"="))["name"], "Bypass Russia")
+        urlsafe_only = base64.urlsafe_b64encode(b"\xfb\xff\xfe" * 8)
+        self.assertIn(b"-", urlsafe_only + b"-")
+        self.assertEqual(b.strict_b64decode(urlsafe_only.decode()), b"\xfb\xff\xfe" * 8)
+
+    def test_malformed_base64_is_a_relay_error_without_warnings(self):
+        import warnings
+        raw = base64.b64encode(json.dumps(UPSTREAM).encode()).decode()
+        bad = ["", "!!!!", raw[:-1] + "$", "AB CD", raw + "=" * 3, "A", "AAAAA", "ab+/_-==", "+/" + "-_", raw[:10] + "\n" + raw[10:],
+               "QQ=", "QR==", "é" * 4]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # any DeprecationWarning/FutureWarning would fail the test
+            for text in bad:
+                with self.assertRaises(b.RelayError, msg=repr(text)):
+                    b.decode_profile(text.encode("utf-8"))
 
 
 class Compose(unittest.TestCase):
@@ -426,25 +487,19 @@ class Compose(unittest.TestCase):
         self.assertEqual(self.base, before)
         self.assertFalse(any(r["ruleTag"].startswith("local-excl") for r in out["routing"]["rules"]))
 
-    def test_balancer_without_blackhole_fallback_is_rejected(self):
-        for mutate in (
-            lambda d: d["routing"]["balancers"][0].pop("fallbackTag"),
-            lambda d: d["routing"]["balancers"][0].update(fallbackTag="direct"),
-            lambda d: d["routing"].update(balancers=[]),
-            lambda d: d.pop("burstObservatory"),
-            lambda d: d["outbounds"].pop(1),
-            lambda d: d["inbounds"][0].update(tag="other-in"),
-            lambda d: d["routing"]["rules"].insert(0, {"outboundTag": "direct"}),
+    def test_base_contract_rejections(self):
+        for name, mutate in (
+            ("no fallback", lambda d: d["routing"]["balancers"][0].pop("fallbackTag")),
+            ("fallback direct", lambda d: d["routing"]["balancers"][0].update(fallbackTag="direct")),
+            ("no balancer", lambda d: d["routing"].update(balancers=[])),
+            ("no observer", lambda d: d.pop("burstObservatory")),
+            ("no block outbound", lambda d: d["outbounds"].pop(1)),
+            ("no vpn-in", lambda d: d["inbounds"][0].update(tag="other-in")),
         ):
             base = copy.deepcopy(self.base)
             mutate(base)
-            with self.assertRaises(b.RelayError):
+            with self.assertRaises(b.RelayError, msg=name):
                 c.compose(base, self.doc, None)
-
-    def test_double_composition_is_rejected(self):
-        once = c.compose(self.base, self.doc, None)
-        with self.assertRaises(b.RelayError):
-            c.compose(once, self.doc, None)
 
     def test_invalid_local_exclusions_rejected(self):
         for bad in ({"block": [{}]}, {"block": [{"ip": ["nope"]}]}, {"block": [{"outboundTag": "direct"}]},

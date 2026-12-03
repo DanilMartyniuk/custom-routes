@@ -9,6 +9,7 @@ on:
     paths:
       - build_xray_relay.py
       - compose_xray_relay.py
+      - install_xray_relay.py
       - validate_xray_relay.py
       - relay_rules.json
       - custom_rules.json
@@ -27,7 +28,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Supported interpreter range: every version below must pass with warnings turned into errors
+  # (no global warning suppression anywhere). 3.12 is the version the build/publish jobs run on.
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          allow-prereleases: true
+      - name: Unit tests, warnings are errors
+        run: python -W error -m unittest discover -s tests -v
+
   build:
+    needs: unit
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -41,13 +65,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Unit tests (conversion semantics and failure cases)
-        run: python -m unittest discover -s tests -v
+      - name: Unit tests (conversion semantics and failure cases), warnings are errors
+        run: python -W error -m unittest discover -s tests -v
 
       # Output goes to build/ only. The published files are replaced by the publish
       # job, and only if every step below succeeds.
+      # --fail-on-warning: any unacknowledged policy loss (unsupported condition, outbound name, unmapped
+      # category) stops the run before anything is published. There is no "ignore warnings" switch; reviewed
+      # exceptions are listed per rule in relay_rules.json (see XRAY_RELAY.md). The last artifact stays untouched.
       - name: Generate relay routing
-        run: python build_xray_relay.py --out build/My_Bypass_Russia_XrayRelay.json --meta build/My_Bypass_Russia_XrayRelay.meta.json
+        run: python build_xray_relay.py --fail-on-warning --out build/My_Bypass_Russia_XrayRelay.json --meta build/My_Bypass_Russia_XrayRelay.meta.json
 
       - name: Read pins
         id: pins
@@ -119,8 +146,18 @@ jobs:
       - name: Validate configuration with real Xray and geodata
         run: python validate_xray_relay.py --xray ./xray-bin/xray --geo-dir geo --relay build/My_Bypass_Russia_XrayRelay.json
 
-      - name: Packet-level behaviour test (loopback only)
+      - name: Packet-level behaviour test, synthetic policy (loopback only)
         run: python tests/behavior_xray_relay.py --xray ./xray-bin/xray --geo-dir geo
+
+      - name: Packet-level behaviour test, the generated artifact itself (loopback only)
+        run: python tests/behavior_xray_relay.py --xray ./xray-bin/xray --geo-dir geo --relay-file build/My_Bypass_Russia_XrayRelay.json
+
+      # Real chown/setuid/setgid on the ephemeral runner, with the pinned xray and the exact geodata pair.
+      # Production installation stays an operator action (install_xray_relay.py); CI never touches a server.
+      - name: Privileged installer tests (real service user, sudo on the runner)
+        run: |
+          sudo -E env "PATH=$PATH" XRAY_BIN="$PWD/xray-bin/xray" XRAY_ASSET="$PWD/geo" \
+            python -W error -m unittest tests.test_install -v
 
       - uses: actions/upload-artifact@v4
         with:

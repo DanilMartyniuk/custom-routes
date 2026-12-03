@@ -14,11 +14,12 @@ foreign exit. Client-side routing (Throne, v2rayNG) exists separately and is not
 | `My_Bypass_Russia_XrayRelay.json` | **Generated.** `{"routing": {"domainStrategy", "rules"}}` fragment to merge into the server config |
 | `My_Bypass_Russia_XrayRelay.meta.json` | **Generated.** Upstream/input SHA-256, rule-set map, conversion report. No timestamps, so it is deterministic |
 | `build_xray_relay.py` | Generator (fetch → convert → validate → atomic write) |
-| `compose_xray_relay.py` | Operator-side merge into a server config, with local exclusions |
+| `compose_xray_relay.py` | Operator-side, **unprivileged**: checks the base config, merges the relay rules, writes a protected *candidate* (never the live file) |
+| `install_xray_relay.py` | Operator-side, **privileged and opt-in**: validates a candidate as the service user, installs it atomically with explicit owner/group/mode, restarts, rolls back on failure |
 | `validate_xray_relay.py` | Validates the output with a real Xray binary and real geodata |
 | `relay_rules.json` | Relay-only overrides (force-foreign / direct / block) and acknowledged unmapped rule sets |
 | `xray_pins.json` | Pinned Xray tag + commit and the geodata source used in CI |
-| `tests/` | Unit tests, a packet-level behaviour test, fixtures |
+| `tests/` | Unit tests, differential semantics tests, installer tests, a packet-level behaviour test (synthetic policy or the real artifact), fixtures |
 | `.github/workflows/xray-relay.yml` | Build → validate → publish (separate from `update.yml`) |
 
 Raw URL of the generated file:
@@ -54,11 +55,53 @@ Rule tags are unique and group the rules by tier (see below).
 | `vpn-in` | The authenticated client inbound |
 | `direct` | `freedom` outbound for domestic traffic |
 | `block` | `blackhole` outbound |
-| `foreign` | A **balancer** over the exit outbounds, with `fallbackTag` set to a **blackhole** outbound, so traffic is dropped, never sent direct, when every exit is down |
-| `observatory` / `burstObservatory` | Covering the exits. Xray 26.11.9 refuses to start a balancer that has `fallbackTag` without one (verified), and the fallback only triggers on observed failures |
+| `foreign` | A **balancer** over the exit outbounds, with `fallbackTag` set to an explicit **blackhole** outbound (any tag; `block` is not required), so traffic is dropped, never sent direct, when every exit is down |
+| `observatory` **or** `burstObservatory` | Exactly one. Its `subjectSelector` must cover **every** exit the balancer can pick (see below) |
 
-The generator never writes or overwrites balancers or unrelated routing. `compose_xray_relay.py` checks these
-requirements and refuses to compose if the base config is missing any of them.
+The generator never writes or overwrites balancers or unrelated routing. `compose_xray_relay.py` enforces the contract
+below and refuses to compose, with an error naming the offending rule, otherwise.
+
+### Base routing rules (shadowing protection)
+
+Xray stops at the first matching rule, and the base rules are placed **in front of** the generated policy. Any base rule
+that can match `vpn-in` traffic therefore overrides the relay policy: a leftover `{"network":"tcp,udp","outboundTag":"direct"}`
+would send *everything* out of Russia directly, and an old domestic list or an old foreign catch-all would hide the
+generated block, force-foreign and custom rules. So every preserved base rule must be **infrastructure**:
+
+* an explicit, non-empty `inboundTag` list that **does not contain** `vpn-in` (for example `["dns-in"]`);
+* rejected, with the rule index/`ruleTag` and its JSON in the error: unscoped rules (including TCP/UDP catch-alls to `direct` or
+  to a balancer), rules scoped to `vpn-in`, lists that mix `vpn-in` with other inbounds, old bypass rules, old catch-alls and
+  rules from an earlier composition. Nothing is removed silently.
+
+A server that currently carries user-routing rules in its config (the usual case when migrating) is therefore rejected until
+those rules are deliberately removed. To produce an infrastructure-only base from the live configuration:
+
+```
+python3 compose_xray_relay.py extract-infra --config /etc/vpn-deploy/relay/xray.json --out ./base.json   # lists what would be dropped; exits 1
+python3 compose_xray_relay.py extract-infra --config /etc/vpn-deploy/relay/xray.json --out ./base.json --confirm-drop-user-rules
+python3 compose_xray_relay.py check-base --base ./base.json
+```
+
+The first command only prints the rules that can apply to `vpn-in`; the second writes the new file (mode 0600, never over
+the source) and keeps the scoped infrastructure rules, balancers, outbounds, inbounds and all unrelated configuration.
+Review `base.json` before using it. `jq` works too, e.g. keep only rules whose `inboundTag` is set and lacks `vpn-in`.
+
+### The `foreign` balancer and its observation
+
+`check-base` resolves the balancer the way Xray does (verified in the Xray source, 26.11.9): each `selector` entry is a
+**prefix** of an outbound tag (`strings.HasPrefix`), and an empty string would match every outbound. It then requires:
+
+* at least one candidate, and none of them `direct`, `block`, the fallback itself, or a `freedom`/`blackhole`/`dns`/`loopback`
+  outbound (a "foreign" exit that is a `freedom` outbound would leave Russia directly);
+* `fallbackTag` is an existing blackhole outbound;
+* a strategy of `random`, `roundRobin`, `leastPing` or `leastLoad` (all read the same observatory feature in the source);
+* exactly one of `observatory`/`burstObservatory` (both provide the same feature, so which one a balancer uses would be
+  ambiguous), and its `subjectSelector` covers **every** candidate. Xray treats an exit the observatory does not know as alive,
+  so an uncovered dead exit would never trigger the blackhole fallback.
+
+Not verified by this tooling: that the observatory probe URL is reachable through your exits, and your exits' own transport
+settings. The test fixtures use VLESS-style dummy exits (`tests/fixtures/base_server_dummy.json`) because `freedom` exits
+are rejected by this very check.
 
 Recommended hardening of the `direct` outbound (Xray's own post-resolution filter):
 
@@ -77,7 +120,7 @@ First match wins. Tiers, top to bottom:
 
 | # | Tier | Source | `ruleTag` |
 |---|---|---|---|
-| 1 | Deployment infrastructure / DNS routing | Your base config; kept **first** by `compose_xray_relay.py` | yours |
+| 1 | Deployment infrastructure / DNS routing, scoped to non-`vpn-in` inbounds | Your base config; kept **first** by `compose_xray_relay.py` | yours |
 | 2 | Block non-public destinations (IPv4 and IPv6) | Generated, fixed | `relay-sec-nonpublic` |
 | 2b | Relay-only `block` overrides | `relay_rules.json` → `block` | `relay-sec-override-block-N` |
 | 3 | Deployment-specific exclusions (entry/exit/management) | Your private `--local` file | `local-excl-N` |
@@ -112,81 +155,58 @@ the server**, outside any git repository:
 
 Each item may use `domain`, `ip`, `port`, `network` (native Xray values); it is always blocked and scoped to `vpn-in`.
 
-Merge with:
+### Composing a candidate (unprivileged)
 
 ```
-python3 compose_xray_relay.py --base /etc/xray/base.json \
+python3 compose_xray_relay.py compose --base ./base.json \
         --relay My_Bypass_Russia_XrayRelay.json \
-        --local /etc/xray/relay_local.json --out /etc/xray/config.json
-xray run -test -c /etc/xray/config.json
+        --local ./relay_local.json \
+        --protect /etc/vpn-deploy/relay/xray.json \
+        --out ./candidate.json
 ```
+
+`compose` only ever produces a **candidate**: a new file with mode 0600. It refuses to write through a symlink, to replace an
+existing file (unless `--replace-candidate`), and to write to anything that is the same file as `--base`, `--relay`, `--local` or
+any `--protect` path, judged by realpath (symlinks, also in parent directories, `..` and `.`) and by inode (hard links). Always
+pass the live config as `--protect`. It does not read or change the live file's permissions.
 
 Do **not** pass the generated file as a second `-config`: with Xray 26.11.9, merging two config files **replaces**
 `routing.rules` (the last file wins; verified with `xray run -dump`), so it would silently drop your own rules.
 The helper produces: base rules, then tier 2/2b, then local exclusions, then tiers 4–7. It keeps the base
 balancers and outbounds untouched, sets `domainStrategy` from the generated file (and warns if yours differed),
-and refuses to compose twice into the same base. It deploys nothing and handles no secrets. Re-run it after
-every refresh of the generated file, and reload Xray yourself.
+and refuses to compose into a base that already contains relay rules. It deploys nothing and handles no secrets.
 
-## domainStrategy: `IPOnDemand`
+### Installing a candidate (privileged, opt-in): `install_xray_relay.py`
 
-Per the Xray routing documentation, with `IPOnDemand` a domain destination is resolved with Xray's **built-in DNS
-server** as soon as routing reaches a rule with an `ip` condition, and a rule matches if **any** resolved IP
-matches. With `IPIfNonMatch`, domains are not resolved on the first pass, so a domain rule can match before any
-IP rule is looked at.
+Why a separate step: a plain "write temp file, rename" resets the mode to 0600, and the service user (`vpnxray`) could no
+longer read the config. The credentials must never be made world-readable as a workaround, so the installer sets **explicit**
+owner, group and mode (default `root:vpnxray 0640`; world bits, setuid/exec bits are refused) on a file staged inside the
+destination directory, so the final rename is atomic on one filesystem.
 
-Because the generated non-public block is the first IP rule, `IPOnDemand` resolves a requested name before the
-domestic domain rules run and blocks it if any answer is non-public. This matters here because the policy
-bypasses whole TLDs (`domain:ru`): under `IPIfNonMatch` a client could request `evil.ru`, whose DNS points at
-`10.x`, and the `domain:ru` direct rule would match first. The behaviour test demonstrates both outcomes
-(`IPOnDemand` blocks, `IPIfNonMatch` goes direct). Costs: the relay resolves every requested name (latency; lookups
-for foreign-bound names are visible to the relay's resolver). Override via `domain_strategy` in `relay_rules.json`
-(`IPOnDemand`, `IPIfNonMatch`, `AsIs`) if you accept that trade-off.
+```
+UNIT=<your systemd unit>           # e.g. the unit that runs Xray as vpnxray; not known to this repository
+sudo python3 install_xray_relay.py --candidate ./candidate.json \
+     --dest /etc/vpn-deploy/relay/xray.json --owner root --group vpnxray --mode 0640 \
+     --service-user vpnxray --xray /usr/local/bin/xray --asset-dir /usr/local/share/xray \
+     --restart-cmd "systemctl restart $UNIT" --health-cmd "systemctl is-active --quiet $UNIT"
+```
 
-**`domainStrategy` does not configure secure DNS.** It only decides *when* Xray resolves. The server needs its own
-`dns` section (trusted resolvers, DoH/DoT or local, whatever your policy requires). Routing also never changes the
-real destination: the outbound dials again, so a name can resolve differently at dial time (DNS rebinding).
+`--dry-run` performs everything up to and including validation and then removes the staged file. The sequence:
 
-## Deployment-side protections that remain necessary
+1. refuse a symlink anywhere in the destination path, a candidate that is the live file (name, symlink or hard link), a
+   world-writable destination directory, an unreadable/invalid candidate, owners/groups that do not exist;
+2. stage the candidate with `O_EXCL` and the final owner/group/mode (at no moment wider than requested);
+3. check by mode-bit analysis that the service user can traverse every parent directory and read the file;
+4. run `xray run -test -c <staged>` **as the service user** (uid/gid/supplementary groups switched) with `XRAY_LOCATION_ASSET`
+   set to the geodata directory the service actually uses; any failure leaves the live config untouched;
+5. hard-link the live file as a backup (same inode, owner, group, mode), atomically `rename` the staged file over it, run
+   `--restart-cmd` then `--health-cmd` (argv, never a shell; the health command is retried);
+6. if restart or health fails, atomically restore the backup (original owner, group, mode, inode), run the restart command
+   again, and exit non-zero. The previous config is kept as `<dest>.previous` after a successful install.
 
-Routing rules are not a firewall. In addition:
+Chown needs root and so does validating as a different user; nothing else in this repository needs privileges, and CI never
+installs anything on a server. Re-run `compose` and `install` after every refresh of the generated file.
 
-- **Egress filtering after DNS resolution** on the `direct` outbound (`finalRules` above) and at the host firewall
-  (nftables/iptables egress rules for private, loopback, link-local and metadata ranges, and for the relay's own
-  management ports). This is what stops rebinding between the routing-time lookup and the dial-time lookup.
-- Do not expose management interfaces on addresses a client could reach; use the local-exclusions file for the
-  public addresses of your entry, exits and management hosts.
-- Keep infrastructure DNS, health probes and exit probing on inbounds other than `vpn-in` (the generated rules
-  never touch them), and place their rules in the base config (tier 1).
-- Rate limits and abuse controls for the client inbound.
-- Make sure the foreign balancer's fallback is a blackhole and test failover.
-
-## Geodata
-
-The rules use `geosite:` and `geoip:` tags, so the server needs matching **Xray `.dat` assets**. Throne/sing-box
-`.srs` rule sets are a different binary format and are not Xray assets; no `.srs` file is used or converted.
-
-- **Source used in CI and recommended:** [`runetfreedom/russia-v2ray-rules-dat`](https://github.com/runetfreedom/russia-v2ray-rules-dat), branch `release`
-  (`geoip.dat`, `geosite.dat`). It has every tag used below. Plain v2fly `dlc.dat` lacks `ru-available-only-inside`.
-- **Install:** place both files in Xray's asset directory (next to the binary, or the directory in `XRAY_LOCATION_ASSET`).
-  Both files must come from the same provider.
-- **Update:** download a fresh pair on a schedule, run `xray run -test -c config.json` against it, then restart/reload
-  Xray. The tag list below is stable; a provider that drops a tag makes `-test` fail loudly.
-- **Validated in CI against:** the commit of the `release` branch resolved at run time; its SHA-256 hashes are logged
-  to the job summary of every run. They are not committed, because the provider republishes several times a day and
-  that would create a commit every six hours.
-
-### Rule-set mapping (only these are generated)
-
-| Throne rule set | Xray tag | Evidence |
-|---|---|---|
-| `geoip-ru` | `geoip:ru` | Country code `RU` present in `geoip.dat` (upstream: MetaCubeX list; same category, different publisher, not byte-identical) |
-| `geosite-category-ru` | `geosite:category-ru` | `CATEGORY-RU` present (upstream: MetaCubeX geosite, derived from the v2fly list; same category) |
-| `geosite-ru-available-only-inside` | `geosite:ru-available-only-inside` | `RU-AVAILABLE-ONLY-INSIDE` present; upstream `.srs` is published by the same `runetfreedom` repo |
-| `geosite-ru` | none | Upstream list comes from `hiddify/hiddify-geo`; neither v2fly nor runetfreedom has a `RU` geosite tag. Not mapped; acknowledged in `relay_rules.json` so it is reported as info, not warning |
-
-"Equivalent" means same-named category in the chosen geodata; publishers' contents differ slightly. Any other
-rule-set name appearing upstream is **reported as a warning** and is not generated; nothing is invented.
 `validate_xray_relay.py` checks that every tag used exists in the exact `.dat` files, and that real Xray accepts them.
 
 ## Conversion
@@ -195,9 +215,22 @@ Supported (Throne/sing-box → Xray): `domain_suffix` → `domain:`, `domain` �
 `domain_regex` → `regexp:` (RE2-incompatible constructs are rejected), `ip_cidr` → `ip` (normalized), `port` and
 `port_range` → `port`, `network` → `network`, `rule_set` (mapped tags only), outbounds `proxy`/`direct`/`block`.
 
-Semantics: lists are OR in both systems; different fields in one rule are AND in both, so they stay in one rule.
-A sing-box `rule_set` list is OR across sets, but Xray would AND a `domain` and an `ip` field in one rule, so each
-rule set list becomes **separate** domain and IP rules.
+Semantics (sing-box docs, "Route Rule" default fields): a rule matches when
+`(domain || domain_suffix || domain_keyword || domain_regex || geoip || ip_cidr || ip_is_private) && (port || port_range) && other fields`.
+So domain matchers and `ip_cidr` are **alternatives (OR)** of one destination group, and that group is ANDed with port,
+network and the remaining conditions. (An earlier version of this document and its test wrongly claimed AND.) Xray is
+different: every field present in one rule is ANDed. The converter therefore emits **one Xray rule per alternative**, in this order and
+immediately after each other so the source priority is unchanged:
+
+1. a domain rule (`domain` = all domain matchers),
+2. an IP rule (`ip` = the `ip_cidr` list),
+
+each carrying a copy of the shared `port`/`network` conditions and scoped to `vpn-in`. The same applies to `rule_set` lists, which
+become separate domain and IP rules. A name whose resolved IP is outside the rule's CIDR still matches the domain branch, so for
+example `{"domain_suffix":["sensitive.ru"],"ip_cidr":["8.8.8.0/24"],"outbound":"proxy"}` placed before a broad `.ru`→direct rule keeps
+`sensitive.ru` foreign. This holds for direct, foreign (`proxy`) and `block` targets and is checked by a differential test against a
+reference sing-box evaluator and in packet-level tests. Only the client-LAN alternatives (`ip_is_private`, `ip_cidr` inside non-public
+space) are dropped from a `direct` rule's destination group, which can only narrow it, and are reported as `client-lan-rule`.
 
 **A rule is converted completely or not at all.** Dropping one condition and keeping the rest could turn a narrow
 direct bypass into a broad one, so any unsupported condition excludes the whole rule and is reported.
@@ -205,7 +238,7 @@ direct bypass into a broad one, so any unsupported condition excludes the whole 
 | Excluded | Level | Why |
 |---|---|---|
 | Client process/application conditions (`process_name`, `process_path`, `process_path_regex`, `package_name`) | info | The relay cannot see which client process opened a connection |
-| `ip_is_private` rules and direct rules whose `ip_cidr` touches non-public space | info | Client LAN-direct is **not** translated into relay-direct; the relay blocks those ranges |
+| `ip_is_private` alternatives and `ip_cidr` entries in non-public space of a `direct` rule | info | Client LAN-direct is **not** translated into relay-direct; the relay blocks those ranges. Other alternatives of the same rule are kept |
 | `hijack-dns` and other non-route actions | info | Client-specific |
 | `protocol: bittorrent` | info | Needs inbound sniffing and encrypted/obfuscated traffic evades it. Not supported, even as opt-in |
 | Other `protocol` conditions | warning | Depend on sniffing |
@@ -213,37 +246,70 @@ direct bypass into a broad one, so any unsupported condition excludes the whole 
 | Unmapped rule sets (not acknowledged) | warning | See mapping table. On a non-direct rule the whole rule is excluded, since dropping part of a block rule would let traffic escape |
 | Unsupported outbound names | warning | Only `proxy`/`direct`/`block` exist on the relay |
 
-Fatal errors (CI fails, previous output kept): malformed upstream, invalid CIDR/port/domain/regex, a rule with no
-conditions, an empty list, a leading-dot suffix (different sing-box semantics), unknown keys or conflicting
-outbounds in `relay_rules.json`, any ineligible condition in `relay_rules.json` (it is strict: process rules, private
-ranges in `direct`, unmapped rule sets all error), or upstream rule sets of which none could be mapped.
+### Policy loss is fatal unless acknowledged
 
-Warnings appear as GitHub annotations and in the job summary; `--fail-on-warning` makes them fatal. The report is also
-stored in the `findings` of the meta file.
+Warning-level exclusions of a rule that enforces **`block` or `proxy` (force-foreign)** are errors by default, and an
+unsupported/unknown outbound name counts as security-relevant too: the run fails and the previously published artifact stays.
+Only `direct` rules that cannot be converted remain warnings (losing one sends that traffic foreign, which is the safe
+direction), and CI runs `build_xray_relay.py --fail-on-warning`, so an unreviewed warning blocks publication as well.
+Intentional client-only exclusions (`client-action`, `client-process-rule`, `client-lan-rule`, `bittorrent-excluded`, `disabled`)
+stay informational and are always reported; they cannot be acknowledged.
+
+To accept a reviewed loss, add an entry to `relay_rules.json` that names the finding code and the **exact rule name**, with a reason:
+
+```json
+"acknowledged": {
+  "rule_sets": ["geosite-ru"],
+  "findings": [{"code": "unsupported-condition", "rule": "my rule name", "reason": "why this loss is acceptable"}]
+}
+```
+
+An acknowledgement applies to that one rule only, is recorded as informational in the meta file, and a stale one is reported
+(`unused-acknowledgement`). The excluded rule is still never partially applied. There is no setting that ignores all warnings.
+
+Other fatal errors (CI fails, previous output kept): malformed upstream (including malformed Base64), invalid CIDR/port/domain/regex,
+a rule with no conditions, an empty list, a leading-dot suffix (different sing-box semantics), unknown keys or conflicting outbounds
+in `relay_rules.json`, any ineligible condition in `relay_rules.json` (it is strict), or upstream rule sets of which none could be mapped.
+
+Base64: the upstream profile is decoded strictly. Standard **or** URL-safe alphabet (never mixed), trailing `=` optional but if
+present it must be exactly right, no embedded whitespace (surrounding whitespace is trimmed), impossible lengths and non-canonical
+trailing bits are rejected. Every failure is a `RelayError`; nothing relies on the permissive decoder whose lenient behaviour
+Python 3.15 warns about, and no warning is suppressed globally.
+
+Warnings appear as GitHub annotations and in the job summary; the report is also stored in the `findings` of the meta file.
 
 `relay_rules.json` keys: `force_foreign`, `direct`, `block` (lists of rules in the same Throne field style; the section
-sets the outbound), `domain_strategy`, `acknowledged.rule_sets`. It never affects Throne or v2rayNG output.
+sets the outbound), `domain_strategy`, `acknowledged.rule_sets`, `acknowledged.findings`. It never affects Throne or v2rayNG output.
 
 ## Pipeline
 
 `.github/workflows/xray-relay.yml` runs on relevant pushes, manual dispatch and every six hours (`47 */6 * * *`).
 
-1. Unit tests (`python -m unittest discover -s tests`).
-2. Generate into `build/`: HTTPS only, 30 s timeout, 3 attempts, 256 KiB cap, strict schema; fetches data only, never
-   executes it. Upstream URL, SHA-256 and size are recorded in the meta file.
+1. Unit tests on Python 3.12, 3.13, 3.14 and 3.15 with `python -W error` (warnings are errors; no suppression anywhere).
+2. Unit tests again in the build job, then generate into `build/` with `--fail-on-warning`: HTTPS only, 30 s timeout, 3 attempts,
+   256 KiB cap, strict schema; fetches data only, never executes it. Upstream URL, SHA-256 and size are recorded in the meta file.
 3. Build Xray from source at the pinned official tag (`xray_pins.json`), checked out and verified against the pinned
    commit SHA, compiled, and cached by commit. This is the one executable in the pipeline, used only to validate.
    Release binaries were not used because the commit pin is directly verifiable.
 4. Fetch geodata at the `release` branch commit resolved at run time, size-bounded; log SHA-256.
 5. Validate: tags exist in the `.dat` files; the generated routing is composed into a complete temporary config
-   (dummy inbound/outbounds/balancer/observatory, no credentials) and `xray run -test` must accept it; a negative
+   (dummy inbound, VLESS-style dummy exits, balancer, observatory; no credentials) and `xray run -test` must accept it; a negative
    control with a nonexistent tag must be rejected. **This is configuration validation only.**
-6. Behaviour test: real Xray on loopback; connections through a SOCKS inbound tagged `vpn-in` exit through `freedom`
-   outbounds that redirect to local marker servers, with a static DNS table. Checks domestic direct, foreign
-   catch-all, geoip direct, force-foreign, every non-public class including IPv6 and IPv4-mapped, a domestic and
-   a foreign name resolving to a private IP, and local exclusions with port scope. TCP only; UDP and sniffing are
-   not exercised.
-7. Publish job (the only one with `contents: write`) runs only if everything above succeeded, commits the two files
+6. Behaviour tests (real Xray on loopback), run twice: against a synthetic policy, and against **the generated artifact itself**
+   (`--relay-file build/My_Bypass_Russia_XrayRelay.json`). Topology: a SOCKS inbound `vpn-in` on the relay; `direct` is a `freedom`
+   outbound redirected to marker server D; the foreign exit is a real VLESS outbound to a second Xray process (VLESS inbound with a
+   dummy UUID → `freedom` → marker server F); all DNS answers come from a static table with a catch-all and a dead loopback
+   server, so nothing resolves or connects outside the machine. For each case the verdict needs **two independent proofs**: the relay's
+   routing log (`Hit route rule: [rule] … detour [outbound]`) and the data actually arriving at the expected marker (or at none
+   for a block), so an unreachable outbound can never pass as a block. Artifact mode derives its cases from `custom_rules.json` (sing-box
+   semantics, not from the artifact), from `NON_PUBLIC_CIDRS` (first/second/middle/last address of every range, including special
+   addresses `0.0.0.0`, multicast, broadcast, `::`, `::1`, plus IPv4-mapped ones), from samples read out of the real `geoip.dat` /
+   `geosite.dat`, and from relay-only overrides where present. Both modes also kill the only exit and require the blackhole fallback
+   (never direct, no data at marker D). The synthetic mode adds the mixed domain/IP regressions, local exclusions and the `IPIfNonMatch`
+   contrast run.
+7. Installer tests with a real service user under `sudo` on the runner (real chown, setuid/setgid subprocess, real Xray with the exact
+   geodata pair); the same tests run mocked when not root, see "Validation scope" below.
+8. Publish job (the only one with `contents: write`) runs only if everything above succeeded, commits the two files
    only if they changed, and retries with rebase because `update.yml` also pushes to `main`. `concurrency` serializes
    runs without cancelling one mid-publish. Commits made with the workflow token do not trigger workflows and the
    generated files are outside the push path filter, so there is no commit loop.
@@ -253,18 +319,38 @@ writes atomically and only after every check passed.
 
 ## Local use
 
+Supported Python: **3.12 – 3.15** (CI runs all four with warnings as errors; the code uses only the standard library).
+
 ```
-python3 -m unittest discover -s tests -v
-python3 build_xray_relay.py                       # writes the two generated files in the repo root
+python3 -W error -m unittest discover -s tests -v
+python3 build_xray_relay.py --fail-on-warning     # writes the two generated files in the repo root
 python3 validate_xray_relay.py --xray ./xray --geo-dir ./geo
 python3 tests/behavior_xray_relay.py --xray ./xray --geo-dir ./geo
+python3 tests/behavior_xray_relay.py --xray ./xray --geo-dir ./geo --relay-file My_Bypass_Russia_XrayRelay.json
+sudo XRAY_BIN=./xray XRAY_ASSET=./geo python3 -W error -m unittest tests.test_install -v   # real privileged installer tests
 ```
+
+## Validation scope (what each test class proves)
+
+| Test | Proves | Does **not** prove |
+|---|---|---|
+| `tests/test_*.py` (unit) | conversion, differential semantics (sing-box vs Xray reference evaluators in pure Python), base contract, observation coverage, candidate path safety, strict Base64, workflow gates | behaviour of the real Xray binary |
+| `validate_xray_relay.py` | the exact pinned Xray accepts the composed config with the exact geodata pair; unknown tag rejected | routing decisions |
+| `tests/behavior_xray_relay.py` | real Xray routing decisions and data flow for TCP over loopback, for a synthetic policy and for the real artifact | UDP, protocol sniffing, real transport security/obfuscation (REALITY, TLS) between relay and exit, real DNS, reachability of real foreign hosts, behaviour inside real Russian ISPs |
+| `tests/test_install.py` `MockedInstall` | path safety, ordering, metadata and rollback logic, with an injected command runner running as the current user | that another uid can read the file, or that real Xray accepts it |
+| `tests/test_install.py` `PrivilegedInstall` | **real** chown, mode, traversal and read as a real service user, rollback restoring owner/group/mode, real `xray run -test` as that user with the exact geodata; skipped (never faked) when not root | the production systemd unit, SELinux/AppArmor policy, the production directory layout |
 
 ## Known limitations
 
 - Geodata is not hash-pinned in the repository (it changes several times a day); the validated pair is logged per run.
-- Behaviour tests cover TCP on loopback only; they are not a substitute for testing on the real deployment.
+- Behaviour tests cover TCP on loopback only; they are not a substitute for testing on the real deployment, and nothing here
+  was deployed to or tested on a VPS.
 - Throne rule sets and Xray geodata come from different publishers; equivalence is by category name.
 - BitTorrent bypass and any sniffing-based rule are intentionally unsupported.
 - Under `IPOnDemand` the relay resolves every requested name; see the trade-off above.
+- Foreign-exit health is only as good as the observatory probe: the tooling checks coverage, not that the probe URL is reachable.
+- Rollback after a failed restart is best effort: if the restart *after* the rollback also fails, the installer says so and the
+  service needs manual attention.
+- The unit name, config path and permissions of the real deployment were not available to this repository; the commands above use
+  the stated `vpnxray` identity and `/etc/vpn-deploy/relay/xray.json`, with every value configurable.
 - Xray behaviour described here was verified with Xray 26.11.9 (commit `676eaf6`); recheck after upgrading the pin.

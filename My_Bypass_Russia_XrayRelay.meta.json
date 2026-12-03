@@ -45,7 +45,7 @@
       "level": "info",
       "code": "client-lan-rule",
       "source": "upstream rule #2 (imported rule #2)",
-      "message": "client private/LAN rule is not translated into relay access; the relay blocks non-public destinations instead"
+      "message": "client LAN/private alternatives ['ip_is_private'] of this rule are not translated into relay access; the relay blocks non-public destinations"
     },
     {
       "level": "info",

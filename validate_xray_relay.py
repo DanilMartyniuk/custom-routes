@@ -57,6 +57,77 @@ def dat_tags(path: str) -> set[str]:
     return tags
 
 
+def _entries(path: str):
+    """Yield (upper-cased tag, entry bytes) for every top-level entry of a geoip.dat/geosite.dat."""
+    with open(path, "rb") as fh:
+        buf = fh.read()
+    i = 0
+    while i < len(buf):
+        key, i = _varint(buf, i)
+        if key & 7 != 2:
+            raise RelayError(f"{path}: not a geodata protobuf file")
+        length, i = _varint(buf, i)
+        entry, i = buf[i:i + length], i + length
+        n, j = _varint(entry, 1)
+        yield entry[j:j + n].decode().upper(), entry[j + n:]
+
+
+def _fields(buf: bytes):
+    i = 0
+    while i < len(buf):
+        key, i = _varint(buf, i)
+        field, wire = key >> 3, key & 7
+        if wire == 2:
+            n, i = _varint(buf, i)
+            yield field, buf[i:i + n]
+            i += n
+        elif wire == 0:
+            val, i = _varint(buf, i)
+            yield field, val
+        else:
+            raise RelayError("unsupported protobuf wire type in geodata")
+
+
+def geosite_domains(path: str, tag: str, limit: int = 2000) -> list[tuple[int, str]]:
+    """(type, value) pairs of a geosite tag; type 0 keyword, 1 regexp, 2 domain(suffix), 3 full."""
+    for name, rest in _entries(path):
+        if name == tag.upper():
+            out = []
+            for field, val in _fields(rest):
+                if field == 2:
+                    dtype, value = 0, ""
+                    for f2, v2 in _fields(val):
+                        if f2 == 1:
+                            dtype = v2
+                        elif f2 == 2:
+                            value = v2.decode()
+                    out.append((dtype, value))
+                    if len(out) >= limit:
+                        break
+            return out
+    raise RelayError(f"{path}: tag {tag!r} not found")
+
+
+def geoip_cidrs(path: str, tag: str, limit: int = 4000) -> list[str]:
+    import ipaddress
+    for name, rest in _entries(path):
+        if name == tag.upper():
+            out = []
+            for field, val in _fields(rest):
+                if field == 2:
+                    raw, prefix = b"", 0
+                    for f2, v2 in _fields(val):
+                        if f2 == 1:
+                            raw = v2
+                        elif f2 == 2:
+                            prefix = v2
+                    out.append(str(ipaddress.ip_network((ipaddress.ip_address(raw), prefix), strict=False)))
+                    if len(out) >= limit:
+                        break
+            return out
+    raise RelayError(f"{path}: tag {tag!r} not found")
+
+
 def used_geo_tags(doc: dict) -> tuple[set[str], set[str]]:
     sites, ips = set(), set()
     for r in doc["routing"]["rules"]:

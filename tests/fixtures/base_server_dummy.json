@@ -40,11 +40,49 @@
     },
     {
       "tag": "exit-a",
-      "protocol": "freedom"
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "exit-a.exit.invalid",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-000000000001",
+                "encryption": "none",
+                "flow": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "none"
+      }
     },
     {
       "tag": "exit-b",
-      "protocol": "freedom"
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "exit-b.exit.invalid",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "encryption": "none",
+                "flow": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "none"
+      }
     }
   ],
   "routing": {
