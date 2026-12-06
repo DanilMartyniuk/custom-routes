@@ -9,7 +9,7 @@
     "rules": 3
   },
   "inputs": {
-    "custom_rules_sha256": "133c2a22a17fefb6ccfb9e8a543e586a7cb83cc6d951bafd106da9338666e37e",
+    "custom_rules_sha256": "d8d802029100dcbf9299edcdab15459caf02f32a27227f1af65d7fdc7ea119b0",
     "relay_rules_sha256": "a242cbcdedab10f4be1f9ab3790ceddfcdb0fbbc84db621be4fd16ff1689e0a2"
   },
   "domain_strategy": "IPOnDemand",
