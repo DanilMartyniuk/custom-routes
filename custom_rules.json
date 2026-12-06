@@ -1,5 +1,10 @@
 [
   {
+    "name": "us-racknerd-2 / se-hostup-1 / nl-vdsina-1 direct",
+    "ip_cidr": ["104.168.117.6/32", "207.2.120.116/32", "146.103.121.108/32"],
+    "outbound": "direct"
+  },
+  {
     "name": "bittorrent direct",
     "protocol": ["bittorrent"],
     "outbound": "direct"
