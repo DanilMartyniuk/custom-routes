@@ -7,6 +7,15 @@
     ]
   },
   {
+    "remarks": "us-racknerd-2 / se-hostup-1 / nl-vdsina-1 direct",
+    "outboundTag": "direct",
+    "ip": [
+      "104.168.117.6/32",
+      "207.2.120.116/32",
+      "146.103.121.108/32"
+    ]
+  },
+  {
     "remarks": "bittorrent direct",
     "outboundTag": "direct",
     "protocol": [
@@ -65,14 +74,14 @@
     ]
   },
   {
-    "remarks": "direct rule #7 (domains)",
+    "remarks": "direct rule #8 (domains)",
     "outboundTag": "direct",
     "domain": [
       "geosite:category-ru"
     ]
   },
   {
-    "remarks": "direct rule #7 (IP)",
+    "remarks": "direct rule #8 (IP)",
     "outboundTag": "direct",
     "ip": [
       "geoip:ru"
