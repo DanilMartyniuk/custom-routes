@@ -9,7 +9,7 @@
     "rules": 3
   },
   "inputs": {
-    "custom_rules_sha256": "d81fa5f141800cb3c60dc3041747aa1ce155be116982917bf57127b367b49378",
+    "custom_rules_sha256": "57f0e0426a4bab40173771db657b4ebfb44e8ac3e63c4948e006362e572a8868",
     "relay_rules_sha256": "a242cbcdedab10f4be1f9ab3790ceddfcdb0fbbc84db621be4fd16ff1689e0a2"
   },
   "domain_strategy": "IPOnDemand",
@@ -19,7 +19,7 @@
     "geosite-ru-available-only-inside": "geosite:ru-available-only-inside"
   },
   "stats": {
-    "rules_total": 6,
+    "rules_total": 7,
     "upstream_rules": 2
   },
   "findings": [

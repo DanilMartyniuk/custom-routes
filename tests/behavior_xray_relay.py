@@ -20,10 +20,10 @@ FAIL (log says exit-a, no data), never as a pass.
 Modes:
     behavior_xray_relay.py --xray X --geo-dir G                       synthetic policy (fixtures below)
     behavior_xray_relay.py --xray X --geo-dir G --relay-file build/My_Bypass_Russia_XrayRelay.json
-        run the ACTUAL generated artifact; expectations are derived from rules/relay.json / relay_rules.json
+        run the ACTUAL generated artifact; expectations are derived from profiles/relay.json / relay_rules.json
         (sing-box semantics), from NON_PUBLIC_CIDRS, and from samples read out of the real geodata files.
 
-NOT covered (stated plainly): UDP, protocol sniffing, real transport obfuscation/TLS/REALITY between relay and
+NOT covered (stated plainly): UDP, encrypted BitTorrent, real transport obfuscation/TLS/REALITY between relay and
 exit, DNS behaviour beyond a static host table, and reachability from real Russian ISPs or of real foreign hosts.
 """
 from __future__ import annotations
@@ -128,7 +128,7 @@ class Marker(threading.Thread):
                 pass
 
 
-def socks_probe(port: int, host: str, dport: int, timeout: float = 6.0) -> str:
+def socks_probe(port: int, host: str, dport: int, timeout: float = 6.0, *, payload: bytes = b"ping\n") -> str:
     """Return the marker reply ('D', 'F'), or 'NOREPLY' / 'REFUSED'. Says nothing about WHY: see route_of()."""
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
         s.settimeout(timeout)
@@ -147,7 +147,7 @@ def socks_probe(port: int, host: str, dport: int, timeout: float = 6.0) -> str:
         if len(head) < 4 or head[1] != 0:
             return "REFUSED"
         s.recv({1: 6, 4: 18, 3: 1}[head[3]])
-        s.sendall(b"ping\n")
+        s.sendall(payload)
         try:
             data = s.recv(16)
         except (socket.timeout, OSError):
@@ -252,11 +252,11 @@ class Rig:
             time.sleep(0.5)
         raise RuntimeError("xray never became ready:\n" + "\n".join(self.relay.lines[-15:] + self.exit.lines[-15:]))
 
-    def run_case(self, host: str, port: int):
+    def run_case(self, host: str, port: int, *, payload: bytes = b"ping\n"):
         start = len(self.relay.lines)
         d0, f0 = self.d.payload_hits, self.f.payload_hits
         try:
-            reply = socks_probe(self.socks_port, host, port)
+            reply = socks_probe(self.socks_port, host, port, payload=payload)
         except OSError as exc:
             reply = f"ERROR({exc})"
         time.sleep(0.15)  # let the log reader catch up
@@ -328,7 +328,7 @@ def nonpublic_cases() -> list:
 def source_rule_cases(source_rules: list, upstream_domains=()) -> list:
     """Cases from SOURCE custom rules using sing-box semantics (never from the generated artifact itself).
 
-    Rules with client-only conditions (process, protocol, ...) are excluded on the relay by design and give no cases.
+    Protocol rules use their own payload tests below.
     """
     usable = [r for r in source_rules if r.get("action", "route") == "route" and not r.get("disabled")
               and not set(r) & {"process_name", "process_path", "process_path_regex", "package_name", "protocol", "invert", "rule_set"}
@@ -462,6 +462,15 @@ def main(argv=None) -> int:
         rig = Rig(args.xray, args.geo_dir, doc, None, hosts)
         try:
             failures += run_cases(rig, cases, f"domainStrategy {doc['routing']['domainStrategy']}:")
+            if any(r.get("protocol") == ["bittorrent"] and r.get("outbound") == "direct" for r in source):
+                handshake = b"\x13BitTorrent protocol" + bytes(48)
+                for host, expected in ((foreign, "direct"), ("10.0.0.1", "block")):
+                    got = rig.run_case(host, 6881, payload=handshake)
+                    error = judge(expected, got)
+                    if error:
+                        failures.append(f"BitTorrent to {host}: {error}")
+                    else:
+                        print(f"  ok   BitTorrent to {host}: {expected} via [{got[0]}]")
             if not args.skip_all_exits_down:
                 failures += all_exits_down(rig)
         finally:
@@ -508,7 +517,7 @@ def main(argv=None) -> int:
     if failures:
         print("\nFAILED:\n  " + "\n  ".join(failures), file=sys.stderr)
         return 1
-    print("\nALL BEHAVIOUR CHECKS PASSED (TCP only, loopback only, no external traffic; UDP, sniffing, real transport "
+    print("\nALL BEHAVIOUR CHECKS PASSED (TCP only, loopback only, no external traffic; UDP, encrypted BitTorrent, real transport "
           "obfuscation and real ISP reachability are NOT covered)")
     return 0
 

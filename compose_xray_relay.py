@@ -242,6 +242,10 @@ def compose(base: dict, relay_doc: dict, local=None) -> dict:
     base_rules = routing.get("rules", [])
 
     gen = relay_doc["routing"]["rules"]
+    if any(rule.get("protocol") == ["bittorrent"] for rule in gen):
+        for inbound in out.get("inbounds", []):
+            if inbound.get("tag") == INBOUND_TAG:
+                inbound.setdefault("sniffing", {}).update(enabled=True, metadataOnly=False)
     split = max(i for i, r in enumerate(gen) if r["ruleTag"].startswith(SECURITY_TAG_PREFIX)) + 1
     merged = list(base_rules) + gen[:split] + _local_rules(local) + gen[split:]
 

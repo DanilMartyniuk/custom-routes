@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build a v2rayNG routing-ruleset file from the upstream Throne profile + rules/client.json.
+"""Build a v2rayNG routing-ruleset file from the upstream Throne profile + profiles/clients.json.
 
 v2rayNG imports a JSON array of rules (Routing settings -> menu -> "Import rulesets from
 clipboard"). It has no URL import, so open the raw file URL, copy everything and paste.
 
-Input : upstream Throne "Bypass_Russia" (rules) + rules/client.json (Throne format)
+Input : upstream Throne "Bypass_Russia" (rules) + profiles/clients.json (Throne format)
         + optional custom_rules_v2rayng.json (native v2rayNG rules, Android-only extras)
 Output: generated/My_Bypass_Russia_v2rayNG.json
 
@@ -120,7 +120,7 @@ def main() -> int:
         print("Unexpected upstream format, aborting", file=sys.stderr)
         return 1
     upstream = prof["rules"]
-    custom = load_rules("client")
+    custom = load_rules("clients")
 
     # Same order as the Throne profile: custom rules go before the first rule-set rule.
     idx = next((i for i, r in enumerate(upstream) if "rule_set" in r), len(upstream))

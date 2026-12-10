@@ -16,15 +16,15 @@ URL in your client with the corresponding URL above.
 
 ## Rule sources
 
-Each rule file contains one JSON object in Throne/sing-box syntax. The two
-manifests list file basenames in evaluation order, without the `.json` suffix.
+Each rule file contains one JSON object in Throne/sing-box syntax. The manifests under `profiles/` list file basenames in evaluation order, without the `.json` suffix.
 
 | Source | Scope |
 |---|---|
-| `rules/client.json` | Ordered selection for both clients |
-| `rules/relay.json` | Ordered selection for the relay |
+| `profiles/clients.json` | Ordered selection for both clients |
+| `profiles/relay.json` | Ordered selection for the relay |
 | `rules/ru-tlds.json`, `rules/ru-domains.json` | Shared domain rules |
-| `rules/client-endpoints.json`, `rules/client-bittorrent.json`, `rules/client-apps.json` | Client-only direct exceptions. Client endpoints are the public VPS addresses clients should reach outside the VPN tunnel |
+| `rules/client-bittorrent.json` | Shared BitTorrent direct rule. Standalone Xray requires inbound sniffing |
+| `rules/client-endpoints.json`, `rules/client-apps.json` | Client-only direct exceptions. Client endpoints are the public VPS addresses clients should reach outside the VPN tunnel |
 | `custom_rules_v2rayng.json` | Optional native Android additions. Create this file as a JSON array if needed |
 | `relay_rules.json` | Relay-only block, direct, and force-foreign overrides, DNS strategy, and conversion acknowledgements |
 
@@ -41,7 +41,7 @@ log.
 `IPOnDemand` for the standalone Xray profile and records the reviewed omission
 of the upstream `geosite-ru` rule set, which has no verified mapping to the Xray
 geodata used by the build. The empty `block`, `direct` and `force_foreign`
-lists add no overrides. `rules/relay.json` selects the individual rule sources.
+lists add no overrides. `profiles/relay.json` selects the individual rule sources.
 Only the generated Xray JSON is loaded by vpn4ctl.
 
 ## Relay deployment

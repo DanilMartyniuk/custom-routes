@@ -41,13 +41,23 @@
         "inboundTag": [
           "vpn-in"
         ],
+        "protocol": [
+          "bittorrent"
+        ],
+        "outboundTag": "direct",
+        "ruleTag": "relay-custom-1"
+      },
+      {
+        "inboundTag": [
+          "vpn-in"
+        ],
         "domain": [
           "domain:ru",
           "domain:by",
           "domain:xn--p1ai"
         ],
         "outboundTag": "direct",
-        "ruleTag": "relay-custom-1"
+        "ruleTag": "relay-custom-2"
       },
       {
         "inboundTag": [
@@ -92,7 +102,7 @@
           "domain:steampowered.com"
         ],
         "outboundTag": "direct",
-        "ruleTag": "relay-custom-2"
+        "ruleTag": "relay-custom-3"
       },
       {
         "inboundTag": [

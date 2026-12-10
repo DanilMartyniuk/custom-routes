@@ -129,11 +129,11 @@ First match wins. Tiers, top to bottom:
 | 2b | Relay-only `block` overrides | `relay_rules.json` → `block` | `relay-sec-override-block-N` |
 | 3 | Deployment-specific exclusions (entry/exit/management) | Your private `--local` file | `local-excl-N` |
 | 4 | Force-foreign exceptions | `relay_rules.json` → `force_foreign` | `relay-force-foreign-N` |
-| 5 | Domestic/direct exceptions | `relay_rules.json` → `direct`, then the rules selected by `rules/relay.json` | `relay-direct-override-N`, `relay-custom-N` |
+| 5 | Domestic/direct exceptions | `relay_rules.json` → `direct`, then the rules selected by `profiles/relay.json` | `relay-direct-override-N`, `relay-custom-N` |
 | 6 | Upstream domestic geo/domain rules | Upstream `Bypass_Russia` | `relay-upstream-N` |
 | 7 | TCP/UDP catch-all → `foreign` | Generated, fixed | `relay-catchall` |
 
-Rules selected by `rules/relay.json` keep their source order and their own outbound (a `proxy` or `block` rule there is
+Rules selected by `profiles/relay.json` keep their source order and their own outbound (a `proxy` or `block` rule there is
 converted too). Custom rules come before all upstream rules, which differs slightly from Throne, where
 upstream rules that precede the geo rule stay in front; none of those survive the relay conversion anyway.
 
@@ -244,7 +244,7 @@ direct bypass into a broad one, so any unsupported condition excludes the whole 
 | Client process/application conditions (`process_name`, `process_path`, `process_path_regex`, `package_name`) | info | The relay cannot see which client process opened a connection |
 | `ip_is_private` alternatives and `ip_cidr` entries in non-public space of a `direct` rule | info | Client LAN-direct is **not** translated into relay-direct; the relay blocks those ranges. Other alternatives of the same rule are kept |
 | `hijack-dns` and other non-route actions | info | Client-specific |
-| `protocol: bittorrent` | info | Needs inbound sniffing and encrypted/obfuscated traffic evades it. Not supported, even as opt-in |
+| `protocol: bittorrent` | explicit direct exception | A standalone protocol-only `direct` rule selected by `profiles/relay.json` is supported. Upstream protocol rules are excluded |
 | Other `protocol` conditions | warning | Depend on sniffing |
 | `invert`, `source_*`, `ip_version`, `wifi_*`, any unknown condition | warning | No safe Xray equivalent |
 | Unmapped rule sets (not acknowledged) | warning | See mapping table. On a non-direct rule the whole rule is excluded, since dropping part of a block rule would let traffic escape |
@@ -305,7 +305,7 @@ sets the outbound), `domain_strategy`, `acknowledged.rule_sets`, `acknowledged.f
    dummy UUID → `freedom` → marker server F); all DNS answers come from a static table with a catch-all and a dead loopback
    server, so nothing resolves or connects outside the machine. For each case the verdict needs **two independent proofs**: the relay's
    routing log (`Hit route rule: [rule] … detour [outbound]`) and the data actually arriving at the expected marker (or at none
-   for a block), so an unreachable outbound can never pass as a block. Artifact mode derives its cases from the ordered rules in `rules/relay.json` (sing-box
+   for a block), so an unreachable outbound can never pass as a block. Artifact mode derives its cases from the ordered rules in `profiles/relay.json` (sing-box
    semantics, not from the artifact), from `NON_PUBLIC_CIDRS` (first/second/middle/last address of every range, including special
    addresses `0.0.0.0`, multicast, broadcast, `::`, `::1`, plus IPv4-mapped ones), from samples read out of the real `geoip.dat` /
    `geosite.dat`, and from relay-only overrides where present. Both modes also kill the only exit and require the blackhole fallback
@@ -340,7 +340,7 @@ sudo XRAY_BIN=./xray XRAY_ASSET=./geo python3 -W error -m unittest tests.test_in
 |---|---|---|
 | `tests/test_*.py` (unit) | conversion, differential semantics (sing-box vs Xray reference evaluators in pure Python), base contract, observation coverage, candidate path safety, strict Base64, workflow gates | behaviour of the real Xray binary |
 | `validate_xray_relay.py` | the exact pinned Xray accepts the composed config with the exact geodata pair; unknown tag rejected | routing decisions |
-| `tests/behavior_xray_relay.py` | real Xray routing decisions and data flow for TCP over loopback, for a synthetic policy and for the real artifact | UDP, protocol sniffing, real transport security/obfuscation (REALITY, TLS) between relay and exit, real DNS, reachability of real foreign hosts, behaviour inside real Russian ISPs |
+| `tests/behavior_xray_relay.py` | real Xray routing decisions and data flow for TCP over loopback, for a synthetic policy and for the real artifact | UDP, encrypted BitTorrent, real transport security/obfuscation (REALITY, TLS) between relay and exit, real DNS, reachability of real foreign hosts, behaviour inside real Russian ISPs |
 | `tests/test_install.py` `MockedInstall` | path safety, ordering, metadata and rollback logic, with an injected command runner running as the current user | that another uid can read the file, or that real Xray accepts it |
 | `tests/test_install.py` `PrivilegedInstall` | **real** chown, mode, traversal and read as a real service user, rollback restoring owner/group/mode, real `xray run -test` as that user with the exact geodata; skipped (never faked) when not root | the production systemd unit, SELinux/AppArmor policy, the production directory layout |
 
@@ -350,7 +350,12 @@ sudo XRAY_BIN=./xray XRAY_ASSET=./geo python3 -W error -m unittest tests.test_in
 - Behaviour tests cover TCP on loopback only; they are not a substitute for testing on the real deployment, and nothing here
   was deployed to or tested on a VPS.
 - Throne rule sets and Xray geodata come from different publishers; equivalence is by category name.
-- BitTorrent bypass and any sniffing-based rule are intentionally unsupported.
+- The selected BitTorrent rule sends recognized traffic through the standalone relay's
+  `direct` outbound. The composer enables payload sniffing on `vpn-in` and keeps
+  existing destination overrides. The infrastructure blocks and explicit force-foreign
+  overrides retain higher priority. Encrypted or obfuscated BitTorrent can be missed.
+  vpn4ctl currently imports block rules only, so this standalone direct rule does
+  not change a Remnawave profile.
 - Under `IPOnDemand` the relay resolves every requested name; see the trade-off above.
 - Foreign-exit health is only as good as the observatory probe: the tooling checks coverage, not that the probe URL is reachable.
 - Rollback after a failed restart is best effort: if the restart *after* the rollback also fails, the installer says so and the

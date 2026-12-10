@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge upstream Throne "Bypass_Russia" route profile with rules/client.json.
+"""Merge upstream Throne "Bypass_Russia" route profile with profiles/clients.json.
 
 Output: generated/My_Bypass_Russia (same throne://route/<base64> format as upstream),
 to be used as the Fetch URL in Throne.
@@ -39,7 +39,7 @@ def main() -> int:
         print("Unexpected upstream format, aborting", file=sys.stderr)
         return 1
 
-    custom = load_rules("client")
+    custom = load_rules("clients")
     for i, r in enumerate(custom, 1):
         r.setdefault("type", "custom")
         r.setdefault("action", "route")

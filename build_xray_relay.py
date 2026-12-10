@@ -5,7 +5,7 @@ Topology: client -> Russian Xray relay -> selected foreign Xray exit -> Internet
 
 Inputs (routing data only; nothing downloaded is ever executed):
   * upstream Throne profile  (Bypass_Russia, fetched over HTTPS, size-bounded)
-  * rules/relay.json         (ordered relay rule manifest)
+  * profiles/relay.json         (ordered relay rule manifest)
   * relay_rules.json         (relay-only overrides; never affects clients)
 
 Outputs:
@@ -321,7 +321,7 @@ def _port_part(value, source: str, is_range: bool) -> str:
 # --------------------------------------------------------------------------- rule conversion
 
 def convert_rule(rule: dict, source: str, *, forced_outbound: Optional[str] = None, strict: bool = False,
-                 acks: Optional[Acks] = None) -> tuple[list[Converted], list[Finding]]:
+                 acks: Optional[Acks] = None, allow_bittorrent: bool = False) -> tuple[list[Converted], list[Finding]]:
     """Convert one Throne/sing-box rule into zero or more Xray conditions.
 
     sing-box default rule logic (official docs): (domain || domain_suffix || domain_keyword ||
@@ -381,6 +381,8 @@ def convert_rule(rule: dict, source: str, *, forced_outbound: Optional[str] = No
                        f"client process/application condition {sorted(keys & CLIENT_PROCESS_KEYS)} cannot be evaluated on the relay; whole rule excluded")
     if "protocol" in keys:
         protos = rule["protocol"] if isinstance(rule["protocol"], list) else [rule["protocol"]]
+        if allow_bittorrent and keys == {"protocol"} and protos == ["bittorrent"] and target == DIRECT:
+            return [Converted({"protocol": ["bittorrent"]}, DIRECT, "bittorrent")], []
         if {str(p).lower() for p in protos} == {"bittorrent"}:
             return exclude(INFO, "bittorrent-excluded",
                            "BitTorrent protocol bypass is excluded by default: Xray protocol matching needs inbound sniffing and encrypted/obfuscated traffic evades it")
@@ -479,7 +481,7 @@ def convert_rule(rule: dict, source: str, *, forced_outbound: Optional[str] = No
 
 def _xray_rule(conds: dict, target: str, tag: str) -> dict:
     rule: dict = {"inboundTag": [INBOUND_TAG]}
-    for key in ("domain", "ip", "port", "network"):
+    for key in ("domain", "ip", "port", "network", "protocol"):
         if key in conds:
             rule[key] = conds[key]
     if target == "foreign":
@@ -530,7 +532,7 @@ def make_acks(relay_cfg: dict) -> Acks:
                 findings={(i["code"], i["rule"]): i["reason"] for i in ack.get("findings", [])})
 
 
-def build_policy(profile: dict, custom_rules, relay_cfg: dict) -> tuple[dict, list[Finding], dict]:
+def build_policy(profile: dict, custom_rules, relay_cfg: dict, *, allow_bittorrent: bool = False) -> tuple[dict, list[Finding], dict]:
     """Return (routing document, findings, stats). Pure function: no I/O."""
     relay_cfg = validate_relay_config(relay_cfg)
     if not isinstance(custom_rules, list) or not all(isinstance(r, dict) for r in custom_rules):
@@ -547,11 +549,11 @@ def build_policy(profile: dict, custom_rules, relay_cfg: dict) -> tuple[dict, li
     # 2. non-public block (mandatory, always first generated rule)
     rules.append(_xray_rule({"ip": list(NON_PUBLIC_CIDRS)}, BLOCK, NONPUBLIC_TAG))
 
-    def stage(name: str, items: list, *, forced=None, strict=False, tag: str):
+    def stage(name: str, items: list, *, forced=None, strict=False, tag: str, allow_bittorrent=False):
         out: list[dict] = []
         n = 0
         for i, item in enumerate(items, 1):
-            conv, fnd = convert_rule(item, f"{name} #{i}", forced_outbound=forced, strict=strict, acks=acks)
+            conv, fnd = convert_rule(item, f"{name} #{i}", forced_outbound=forced, strict=strict, acks=acks, allow_bittorrent=allow_bittorrent)
             findings.extend(fnd)
             for c in conv:
                 n += 1
@@ -564,7 +566,7 @@ def build_policy(profile: dict, custom_rules, relay_cfg: dict) -> tuple[dict, li
     rules += stage("relay force_foreign", relay_cfg.get("force_foreign", []), forced="proxy", strict=True, tag="relay-force-foreign")
     # 5. relay-specific direct exceptions, then supported custom (client) rules in source order
     rules += stage("relay direct", relay_cfg.get("direct", []), forced="direct", strict=True, tag="relay-direct-override")
-    rules += stage("custom rule", custom_rules, tag="relay-custom")
+    rules += stage("custom rule", custom_rules, tag="relay-custom", allow_bittorrent=allow_bittorrent)
     # 6. upstream domestic geo/domain rules
     upstream_rules = stage("upstream rule", profile["rules"], tag="relay-upstream")
     if any("rule_set" in r for r in profile["rules"]) and not upstream_rules:
@@ -583,7 +585,7 @@ def build_policy(profile: dict, custom_rules, relay_cfg: dict) -> tuple[dict, li
 
 # --------------------------------------------------------------------------- output validation
 
-RULE_KEYS = frozenset({"inboundTag", "domain", "ip", "port", "network", "outboundTag", "balancerTag", "ruleTag"})
+RULE_KEYS = frozenset({"inboundTag", "domain", "ip", "port", "network", "outboundTag", "balancerTag", "ruleTag", "protocol"})
 
 
 def validate_output(doc: dict) -> None:
@@ -611,7 +613,12 @@ def validate_output(doc: dict) -> None:
             raise RelayError(f"rule {i}: balancerTag must be '{BALANCER}'")
         if not r.get("ruleTag"):
             raise RelayError(f"rule {i}: missing ruleTag")
-        if not (set(r) & {"domain", "ip", "port", "network"}):
+        if "protocol" in r and (
+            r["protocol"] != ["bittorrent"] or r.get("outboundTag") != DIRECT
+            or set(r) & {"domain", "ip", "port", "network"}
+        ):
+            raise RelayError(f"rule {i}: only a standalone BitTorrent direct match is supported")
+        if not (set(r) & {"domain", "ip", "port", "network", "protocol"}):
             raise RelayError(f"rule {i}: no match condition")
     first, last = rules[0], rules[-1]
     if first.get("ruleTag") != NONPUBLIC_TAG or first.get("outboundTag") != BLOCK:
@@ -683,7 +690,7 @@ def build(*, custom_path: str | None, relay_path: str, fetcher: Callable[[str], 
     if len(raw) > MAX_UPSTREAM_BYTES:
         raise RelayError("upstream larger than allowed")
     profile = decode_profile(raw)
-    doc, findings, stats = build_policy(profile, custom, relay_cfg)
+    doc, findings, stats = build_policy(profile, custom, relay_cfg, allow_bittorrent=custom_path is None)
     validate_output(doc)
     meta = {
         "schema": 1,

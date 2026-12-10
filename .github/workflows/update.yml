@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - rules/**
+      - profiles/**
       - rule_sources.py
       - custom_rules_v2rayng.json
       - merge.py
