@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Operator-side helper: merge the generated relay routing into a server config.
 
-    compose_xray_relay.py compose       --base base.json --relay My_Bypass_Russia_XrayRelay.json \\
+    compose_xray_relay.py compose       --base base.json --relay generated/My_Bypass_Russia_XrayRelay.json \\
                                         [--local relay_local.json] --out candidate.json [--protect LIVE]
     compose_xray_relay.py check-base    --base base.json
     compose_xray_relay.py extract-infra --config live.json --out base.json --confirm-drop-user-rules

@@ -186,14 +186,14 @@ jobs:
       - name: Publish if changed
         run: |
           set -euo pipefail
-          cp build/My_Bypass_Russia_XrayRelay.json build/My_Bypass_Russia_XrayRelay.meta.json .
-          if [ -z "$(git status --porcelain My_Bypass_Russia_XrayRelay.json My_Bypass_Russia_XrayRelay.meta.json)" ]; then
+          cp build/My_Bypass_Russia_XrayRelay.json build/My_Bypass_Russia_XrayRelay.meta.json generated/
+          if [ -z "$(git status --porcelain generated/My_Bypass_Russia_XrayRelay.json generated/My_Bypass_Russia_XrayRelay.meta.json)" ]; then
             echo "Published output already up to date."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add My_Bypass_Russia_XrayRelay.json My_Bypass_Russia_XrayRelay.meta.json
+          git add generated/My_Bypass_Russia_XrayRelay.json generated/My_Bypass_Russia_XrayRelay.meta.json
           git commit -m "Update Xray relay routing"
           # update.yml also pushes to main; rebase and retry instead of failing on a race.
           for attempt in 1 2 3 4; do

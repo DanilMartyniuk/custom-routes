@@ -6,7 +6,7 @@ clipboard"). It has no URL import, so open the raw file URL, copy everything and
 
 Input : upstream Throne "Bypass_Russia" (rules) + rules/client.json (Throne format)
         + optional custom_rules_v2rayng.json (native v2rayNG rules, Android-only extras)
-Output: My_Bypass_Russia_v2rayNG.json
+Output: generated/My_Bypass_Russia_v2rayNG.json
 
 Only rule fields with a safe equivalent are converted. A rule with any condition that
 v2rayNG cannot express is skipped (never widened), and reported on stderr.
@@ -15,11 +15,12 @@ import json
 import os
 import sys
 import urllib.request
+from pathlib import Path
 
 from merge import UPSTREAM, decode
 from rule_sources import load_rules
 
-OUT = "My_Bypass_Russia_v2rayNG.json"
+OUT = Path("generated/My_Bypass_Russia_v2rayNG.json")
 
 EXTRA = "custom_rules_v2rayng.json"
 
@@ -134,7 +135,8 @@ def main() -> int:
         pos = next((n for n, it in enumerate(items) if any(str(x).startswith("geo") for x in it.get("ip", []) + it.get("domain", [])) and it["outboundTag"] == "direct" and "geoip:private" not in it.get("ip", [])), len(items))
         items[pos:pos] = extra
 
-    open(OUT, "w", encoding="utf-8").write(json.dumps(items, ensure_ascii=False, indent=2) + "\n")
+    OUT.parent.mkdir(exist_ok=True)
+    OUT.write_text(json.dumps(items, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"OK: {len(items)} v2rayNG rules written to {OUT}")
     return 0
 

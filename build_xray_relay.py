@@ -9,8 +9,8 @@ Inputs (routing data only; nothing downloaded is ever executed):
   * relay_rules.json         (relay-only overrides; never affects clients)
 
 Outputs:
-  * My_Bypass_Russia_XrayRelay.json       {"routing": {"domainStrategy", "rules"}}
-  * My_Bypass_Russia_XrayRelay.meta.json  provenance + conversion report (deterministic)
+  * generated/My_Bypass_Russia_XrayRelay.json       {"routing": {"domainStrategy", "rules"}}
+  * generated/My_Bypass_Russia_XrayRelay.meta.json  provenance + conversion report (deterministic)
 
 The output is a fragment for explicit merging into a server config (see
 compose_xray_relay.py). It never contains credentials, inbounds, outbounds,
@@ -44,8 +44,8 @@ MAX_LIST_ITEMS = 20000
 FETCH_TIMEOUT = 30
 FETCH_ATTEMPTS = 3
 
-OUT_DEFAULT = "My_Bypass_Russia_XrayRelay.json"
-META_DEFAULT = "My_Bypass_Russia_XrayRelay.meta.json"
+OUT_DEFAULT = "generated/My_Bypass_Russia_XrayRelay.json"
+META_DEFAULT = "generated/My_Bypass_Russia_XrayRelay.meta.json"
 RELAY_DEFAULT = "relay_rules.json"
 
 # Integration identifiers the consuming server must define.

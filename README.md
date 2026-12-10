@@ -7,9 +7,12 @@ on manual dispatch, and every six hours.
 
 | Output | Consumer | Update |
 |---|---|---|
-| [My_Bypass_Russia](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia) | Throne | Keep this URL in the route profile and use **Fetch** |
-| [My_Bypass_Russia_v2rayNG.json](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_v2rayNG.json) | v2rayNG | Fetch the JSON and import it under **Routing settings → Import rulesets from clipboard**. Locked rules survive import |
-| [My_Bypass_Russia_XrayRelay.json](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_XrayRelay.json) | Xray relay and vpn4ctl | Pin the publication commit in vpn4ctl with `remnawave routes-sync <relay-key> --revision <SHA>`, or use `--file`. Add `--apply` to write the candidate. The adjacent `.meta.json` records conversion findings and input hashes |
+| [My_Bypass_Russia](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/generated/My_Bypass_Russia) | Throne | Keep this URL in the route profile and use **Fetch** |
+| [My_Bypass_Russia_v2rayNG.json](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/generated/My_Bypass_Russia_v2rayNG.json) | v2rayNG | Fetch the JSON and import it under **Routing settings → Import rulesets from clipboard**. Locked rules survive import |
+| [My_Bypass_Russia_XrayRelay.json](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/generated/My_Bypass_Russia_XrayRelay.json) | Xray relay and vpn4ctl | Pin the publication commit in vpn4ctl with `remnawave routes-sync <relay-key> --revision <SHA>`, or use `--file`. Add `--apply` to write the candidate. The adjacent `.meta.json` records conversion findings and input hashes |
+
+The published paths now include `generated/`. Replace any saved root-level
+URL in your client with the corresponding URL above.
 
 ## Rule sources
 
@@ -31,6 +34,15 @@ manifest or both. Use Throne-exported field names such as `domain_suffix`,
 the upstream geo rule-set rule. v2rayNG skips unsupported client conditions
 such as desktop process names and reports unmapped geo rule sets in the build
 log.
+
+## Relay build settings
+
+`relay_rules.json` is checked-in input read by `build_xray_relay.py`. It sets
+`IPOnDemand` for the standalone Xray profile and records the reviewed omission
+of the upstream `geosite-ru` rule set, which has no verified mapping to the Xray
+geodata used by the build. The empty `block`, `direct` and `force_foreign`
+lists add no overrides. `rules/relay.json` selects the individual rule sources.
+Only the generated Xray JSON is loaded by vpn4ctl.
 
 ## Relay deployment
 

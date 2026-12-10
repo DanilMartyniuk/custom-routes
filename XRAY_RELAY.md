@@ -11,8 +11,8 @@ foreign exit. Client-side routing (Throne, v2rayNG) exists separately and is not
 
 | File | Purpose |
 |---|---|
-| `My_Bypass_Russia_XrayRelay.json` | **Generated.** `{"routing": {"domainStrategy", "rules"}}` fragment to merge into the server config |
-| `My_Bypass_Russia_XrayRelay.meta.json` | **Generated.** Upstream/input SHA-256, rule-set map, conversion report. No timestamps, so it is deterministic |
+| `generated/My_Bypass_Russia_XrayRelay.json` | **Generated.** `{"routing": {"domainStrategy", "rules"}}` fragment to merge into the server config |
+| `generated/My_Bypass_Russia_XrayRelay.meta.json` | **Generated.** Upstream/input SHA-256, rule-set map, conversion report. No timestamps, so it is deterministic |
 | `build_xray_relay.py` | Generator (fetch → convert → validate → atomic write) |
 | `compose_xray_relay.py` | Operator-side, **unprivileged**: checks the base config, merges the relay rules, writes a protected *candidate* (never the live file) |
 | `install_xray_relay.py` | Operator-side, **privileged and opt-in**: validates a candidate as the service user, installs it atomically with explicit owner/group/mode, restarts, rolls back on failure |
@@ -27,7 +27,7 @@ already has infrastructure IP guards and per-inbound exits. The standalone
 `relay-sec-nonpublic` rule stays in this artifact for standalone consumers.
 
 Raw URL of the generated file:
-`https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_XrayRelay.json`
+`https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/generated/My_Bypass_Russia_XrayRelay.json`
 
 ## Output schema
 
@@ -163,7 +163,7 @@ Each item may use `domain`, `ip`, `port`, `network` (native Xray values); it is 
 
 ```
 python3 compose_xray_relay.py compose --base ./base.json \
-        --relay My_Bypass_Russia_XrayRelay.json \
+        --relay generated/My_Bypass_Russia_XrayRelay.json \
         --local ./relay_local.json \
         --protect /etc/vpn-deploy/relay/xray.json \
         --out ./candidate.json
@@ -330,7 +330,7 @@ python3 -W error -m unittest discover -s tests -v
 python3 build_xray_relay.py --fail-on-warning     # writes the two generated files in the repo root
 python3 validate_xray_relay.py --xray ./xray --geo-dir ./geo
 python3 tests/behavior_xray_relay.py --xray ./xray --geo-dir ./geo
-python3 tests/behavior_xray_relay.py --xray ./xray --geo-dir ./geo --relay-file My_Bypass_Russia_XrayRelay.json
+python3 tests/behavior_xray_relay.py --xray ./xray --geo-dir ./geo --relay-file generated/My_Bypass_Russia_XrayRelay.json
 sudo XRAY_BIN=./xray XRAY_ASSET=./geo python3 -W error -m unittest tests.test_install -v   # real privileged installer tests
 ```
 

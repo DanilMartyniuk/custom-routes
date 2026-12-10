@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Merge upstream Throne "Bypass_Russia" route profile with rules/client.json.
 
-Output: My_Bypass_Russia (same throne://route/<base64> format as upstream),
+Output: generated/My_Bypass_Russia (same throne://route/<base64> format as upstream),
 to be used as the Fetch URL in Throne.
 """
 import base64
 import json
 import sys
 import urllib.request
+from pathlib import Path
 
 from rule_sources import load_rules
 
@@ -83,7 +84,9 @@ def main() -> int:
             
     # ==========================================
 
-    open("My_Bypass_Russia", "w", encoding="utf-8").write(encode(prof) + "\n")
+    out = Path("generated/My_Bypass_Russia")
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(encode(prof) + "\n", encoding="utf-8")
     print(f"OK: {len(custom)} custom rules inserted at position {idx + 1}, total {len(rules)}")
     print("OK: Rule-set downloads forced through 'direct' http_client.")
     return 0
