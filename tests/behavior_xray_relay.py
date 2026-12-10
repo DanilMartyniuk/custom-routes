@@ -20,7 +20,7 @@ FAIL (log says exit-a, no data), never as a pass.
 Modes:
     behavior_xray_relay.py --xray X --geo-dir G                       synthetic policy (fixtures below)
     behavior_xray_relay.py --xray X --geo-dir G --relay-file build/My_Bypass_Russia_XrayRelay.json
-        run the ACTUAL generated artifact; expectations are derived from custom_rules.json / relay_rules.json
+        run the ACTUAL generated artifact; expectations are derived from rules/relay.json / relay_rules.json
         (sing-box semantics), from NON_PUBLIC_CIDRS, and from samples read out of the real geodata files.
 
 NOT covered (stated plainly): UDP, protocol sniffing, real transport obfuscation/TLS/REALITY between relay and
@@ -439,7 +439,7 @@ def main(argv=None) -> int:
     ap.add_argument("--xray", required=True)
     ap.add_argument("--geo-dir", required=True)
     ap.add_argument("--relay-file", help="test this generated artifact instead of the synthetic policy")
-    ap.add_argument("--custom", default=os.path.join(ROOT, "custom_rules.json"), help="source rules for artifact-mode expectations")
+    ap.add_argument("--custom", help="override relay manifest with a flat JSON list")
     ap.add_argument("--skip-all-exits-down", action="store_true")
     args = ap.parse_args(argv)
 
@@ -447,7 +447,7 @@ def main(argv=None) -> int:
     if args.relay_file:
         doc = load_json(args.relay_file)
         relay_mod.validate_output(doc)
-        source = load_json(args.custom)
+        source = load_json(args.custom) if args.custom else relay_mod.load_rules("relay")
         hosts = dict(HOSTS)
         foreign = foreign_ip_not_ru(args.geo_dir)
         hosts["foreign-sample.example.net"] = foreign

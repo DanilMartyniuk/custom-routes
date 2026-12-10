@@ -9,7 +9,7 @@
     "rules": 3
   },
   "inputs": {
-    "custom_rules_sha256": "d8d802029100dcbf9299edcdab15459caf02f32a27227f1af65d7fdc7ea119b0",
+    "custom_rules_sha256": "d81fa5f141800cb3c60dc3041747aa1ce155be116982917bf57127b367b49378",
     "relay_rules_sha256": "a242cbcdedab10f4be1f9ab3790ceddfcdb0fbbc84db621be4fd16ff1689e0a2"
   },
   "domain_strategy": "IPOnDemand",
@@ -19,22 +19,10 @@
     "geosite-ru-available-only-inside": "geosite:ru-available-only-inside"
   },
   "stats": {
-    "rules_total": 7,
+    "rules_total": 6,
     "upstream_rules": 2
   },
   "findings": [
-    {
-      "level": "info",
-      "code": "bittorrent-excluded",
-      "source": "custom rule #2 (bittorrent direct)",
-      "message": "BitTorrent protocol bypass is excluded by default: Xray protocol matching needs inbound sniffing and encrypted/obfuscated traffic evades it"
-    },
-    {
-      "level": "info",
-      "code": "client-process-rule",
-      "source": "custom rule #5 (apps direct)",
-      "message": "client process/application condition ['process_name'] cannot be evaluated on the relay; whole rule excluded"
-    },
     {
       "level": "info",
       "code": "client-action",

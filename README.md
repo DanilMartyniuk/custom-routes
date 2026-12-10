@@ -1,51 +1,45 @@
 # custom-routes
 
-Throne route profile = upstream `Bypass_Russia` + your own rules, rebuilt automatically.
+This repository combines the public Throne `Bypass_Russia` profile with local
+rules and publishes three generated files. Edit the sources under `rules/` and
+`relay_rules.json`. GitHub Actions rebuild the outputs after relevant changes,
+on manual dispatch, and every six hours.
 
-**Fetch URL for Throne:**
-`https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia`
+| Output | Consumer | Update |
+|---|---|---|
+| [My_Bypass_Russia](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia) | Throne | Keep this URL in the route profile and use **Fetch** |
+| [My_Bypass_Russia_v2rayNG.json](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_v2rayNG.json) | v2rayNG | Fetch the JSON and import it under **Routing settings → Import rulesets from clipboard**. Locked rules survive import |
+| [My_Bypass_Russia_XrayRelay.json](https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_XrayRelay.json) | Xray relay and vpn4ctl | Pin the publication commit in vpn4ctl with `remnawave routes-sync <relay-key> --revision <SHA>`, or use `--file`. Add `--apply` to write the candidate. The adjacent `.meta.json` records conversion findings and input hashes |
 
-## How it works
-- `merge.py` downloads the upstream profile, inserts the rules from `custom_rules.json`
-  before the Russian geo rule-set rule (so your rules win), and writes `My_Bypass_Russia`.
-- A GitHub Action runs every 6 hours, on manual trigger, and when `custom_rules.json` changes.
-- Press **Fetch** in Throne to pull the latest merged profile.
+## Rule sources
 
-## Adding rules
-Edit `custom_rules.json` (a JSON list). `type`, `action` and `name` are filled in
-automatically if omitted. Use the same field names Throne exports for each rule kind, e.g.:
+Each rule file contains one JSON object in Throne/sing-box syntax. The two
+manifests list file basenames in evaluation order, without the `.json` suffix.
 
-```json
-[
-  {"outbound": "proxy", "domain_suffix": ["example.com"]}
-]
-```
-(Field names such as `domain_suffix` / `process_name` must match Throne's format —
-create one rule in the Throne GUI and copy its exported JSON.)
+| Source | Scope |
+|---|---|
+| `rules/client.json` | Ordered selection for both clients |
+| `rules/relay.json` | Ordered selection for the relay |
+| `rules/ru-tlds.json`, `rules/ru-domains.json` | Shared domain rules |
+| `rules/client-endpoints.json`, `rules/client-bittorrent.json`, `rules/client-apps.json` | Client-only direct exceptions. Client endpoints are the public VPS addresses clients should reach outside the VPN tunnel |
+| `custom_rules_v2rayng.json` | Optional native Android additions. Create this file as a JSON array if needed |
+| `relay_rules.json` | Relay-only block, direct, and force-foreign overrides, DNS strategy, and conversion acknowledgements |
 
-## v2rayNG (Android)
-`merge_v2rayng.py` converts the same rules (upstream + `custom_rules.json`) into a v2rayNG
-ruleset: `My_Bypass_Russia_v2rayNG.json`. It is rebuilt by the same Action.
+For a new rule, create `rules/<name>.json` and list its basename in the desired
+manifest or both. Use Throne-exported field names such as `domain_suffix`,
+`ip_cidr` and `process_name`. The client builders insert selected rules before
+the upstream geo rule-set rule. v2rayNG skips unsupported client conditions
+such as desktop process names and reports unmapped geo rule sets in the build
+log.
 
-v2rayNG cannot import rules from a URL, only from the clipboard or a QR code:
-1. Open `https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_v2rayNG.json`
-   in the phone's browser and copy all the text.
-2. v2rayNG → Routing settings → ⋮ menu → **Import rulesets from clipboard**.
-   (This replaces all rules except ones you have locked.)
+## Relay deployment
 
-Notes:
-- Rule sets are mapped only to tags in v2rayNG's default geo files (`geoip:ru`,
-  `geosite:category-ru`). `geosite-ru` etc. have no equivalent there and are dropped.
-- Rules with conditions v2rayNG can't express (e.g. `process_name`; on Android it means
-  package names) are skipped and reported in the Action log. Put Android-only rules in
-  `custom_rules_v2rayng.json` (native v2rayNG format, a JSON array); they are inserted
-  before the geo rules.
+The relay output contains full standalone Xray routing, including
+`relay-sec-nonpublic` for standalone deployments. vpn4ctl imports additional
+block rules and leaves that standalone guard out of its managed overlay.
+vpn4ctl owns its own private-network and tunnel endpoint blocks, along with
+inbound-to-exit routing. To add a relay block for vpn4ctl, use `relay_rules.json`
+under `block`. The current list is empty.
 
-## Xray relay (Russia-based terminating relay)
-A separate pipeline generates native Xray routing rules for a relay in Russia
-(`client → Russian Xray relay → foreign exit`): `My_Bypass_Russia_XrayRelay.json`, built by
-`build_xray_relay.py` and published by `.github/workflows/xray-relay.yml` after validation with a
-pinned Xray build. Throne and v2rayNG outputs are unaffected.
-Schema, integration steps, rule priority, geodata and limitations: see [XRAY_RELAY.md](XRAY_RELAY.md).
-
-Raw URL: `https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_XrayRelay.json`
+For standalone Xray, see [XRAY_RELAY.md](XRAY_RELAY.md) for the composer, installer,
+validation tools, Xray/geodata pins, CI checks and routing contract.

@@ -6,7 +6,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - custom_rules.json
+      - rules/**
+      - rule_sources.py
       - custom_rules_v2rayng.json
       - merge.py
       - merge_v2rayng.py

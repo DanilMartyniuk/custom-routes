@@ -1,0 +1,15 @@
+{
+  "name": "apps direct",
+  "process_name": [
+    "steam",
+    "steamwebhelper",
+    "dota2",
+    "syncthing",
+    "transmission-gtk",
+    "dota2.exe",
+    "steam.exe",
+    "tixati.exe",
+    "syncthing.exe"
+  ],
+  "outbound": "direct"
+}

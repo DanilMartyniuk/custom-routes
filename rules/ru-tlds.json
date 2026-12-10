@@ -1,0 +1,9 @@
+{
+  "name": "ru/by/rf TLDs direct",
+  "domain_suffix": [
+    "ru",
+    "by",
+    "xn--p1ai"
+  ],
+  "outbound": "direct"
+}

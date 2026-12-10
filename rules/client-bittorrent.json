@@ -1,0 +1,7 @@
+{
+  "name": "bittorrent direct",
+  "protocol": [
+    "bittorrent"
+  ],
+  "outbound": "direct"
+}

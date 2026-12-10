@@ -41,31 +41,13 @@
         "inboundTag": [
           "vpn-in"
         ],
-        "ip": [
-          "104.168.117.6/32",
-          "207.2.120.116/32",
-          "146.103.121.108/32",
-          "2a13:7c82:112:78::/128",
-          "2a14:1e00:3:88b::1/128",
-          "2a14:1e00:3:850::1/128",
-          "82.115.222.232/32",
-          "2a0c:5d00:3013::8d05:ddfe/128",
-          "2a0c:5d00:3013::ab8f:cc20/128"
-        ],
-        "outboundTag": "direct",
-        "ruleTag": "relay-custom-1"
-      },
-      {
-        "inboundTag": [
-          "vpn-in"
-        ],
         "domain": [
           "domain:ru",
           "domain:by",
           "domain:xn--p1ai"
         ],
         "outboundTag": "direct",
-        "ruleTag": "relay-custom-2"
+        "ruleTag": "relay-custom-1"
       },
       {
         "inboundTag": [
@@ -110,7 +92,7 @@
           "domain:steampowered.com"
         ],
         "outboundTag": "direct",
-        "ruleTag": "relay-custom-3"
+        "ruleTag": "relay-custom-2"
       },
       {
         "inboundTag": [

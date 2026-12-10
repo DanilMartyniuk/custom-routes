@@ -5,7 +5,7 @@ Topology: client -> Russian Xray relay -> selected foreign Xray exit -> Internet
 
 Inputs (routing data only; nothing downloaded is ever executed):
   * upstream Throne profile  (Bypass_Russia, fetched over HTTPS, size-bounded)
-  * custom_rules.json        (shared client rules, Throne/sing-box style)
+  * rules/relay.json         (ordered relay rule manifest)
   * relay_rules.json         (relay-only overrides; never affects clients)
 
 Outputs:
@@ -33,6 +33,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from rule_sources import load_rules
+
 GENERATOR_VERSION = 1
 
 UPSTREAM_URL = "https://raw.githubusercontent.com/throneproj/routeprofiles/profile/Bypass_Russia"
@@ -44,7 +46,6 @@ FETCH_ATTEMPTS = 3
 
 OUT_DEFAULT = "My_Bypass_Russia_XrayRelay.json"
 META_DEFAULT = "My_Bypass_Russia_XrayRelay.meta.json"
-CUSTOM_DEFAULT = "custom_rules.json"
 RELAY_DEFAULT = "relay_rules.json"
 
 # Integration identifiers the consuming server must define.
@@ -533,7 +534,7 @@ def build_policy(profile: dict, custom_rules, relay_cfg: dict) -> tuple[dict, li
     """Return (routing document, findings, stats). Pure function: no I/O."""
     relay_cfg = validate_relay_config(relay_cfg)
     if not isinstance(custom_rules, list) or not all(isinstance(r, dict) for r in custom_rules):
-        raise RelayError("custom_rules.json must be a JSON list of rule objects")
+        raise RelayError("custom rules must be a JSON list of rule objects")
     acks = make_acks(relay_cfg)
     findings: list[Finding] = []
 
@@ -666,10 +667,17 @@ def _load_json(path: str, what: str):
         raise RelayError(f"cannot read {what} ({path}): {exc}") from exc
 
 
-def build(*, custom_path: str, relay_path: str, fetcher: Callable[[str], bytes] = fetch_bounded,
+def build(*, custom_path: str | None, relay_path: str, fetcher: Callable[[str], bytes] = fetch_bounded,
           upstream_url: str = UPSTREAM_URL) -> tuple[dict, dict]:
     """Everything except writing. Returns (routing document, meta document)."""
-    custom, custom_sha = _load_json(custom_path, "custom rules")
+    if custom_path is None:
+        try:
+            custom = load_rules("relay")
+        except (OSError, ValueError) as exc:
+            raise RelayError(f"cannot load relay rule sources: {exc}") from exc
+        custom_sha = _sha256(json.dumps(custom, sort_keys=True).encode())
+    else:
+        custom, custom_sha = _load_json(custom_path, "custom rules")
     relay_cfg, relay_sha = _load_json(relay_path, "relay rules")
     raw = fetcher(upstream_url)
     if len(raw) > MAX_UPSTREAM_BYTES:
@@ -719,7 +727,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", default=OUT_DEFAULT)
     ap.add_argument("--meta", default=META_DEFAULT)
-    ap.add_argument("--custom", default=CUSTOM_DEFAULT)
+    ap.add_argument("--custom", help="override the relay manifest with a flat JSON list")
     ap.add_argument("--relay", default=RELAY_DEFAULT)
     ap.add_argument("--upstream-url", default=UPSTREAM_URL)
     ap.add_argument("--upstream-file", help="read the upstream profile from a local file (offline/testing)")

@@ -22,6 +22,10 @@ foreign exit. Client-side routing (Throne, v2rayNG) exists separately and is not
 | `tests/` | Unit tests, differential semantics tests, installer tests, a packet-level behaviour test (synthetic policy or the real artifact), fixtures |
 | `.github/workflows/xray-relay.yml` | Build → validate → publish (separate from `update.yml`) |
 
+vpn4ctl consumes only additional block rules from this artifact. Its own profile
+already has infrastructure IP guards and per-inbound exits. The standalone
+`relay-sec-nonpublic` rule stays in this artifact for standalone consumers.
+
 Raw URL of the generated file:
 `https://raw.githubusercontent.com/DanilMartyniuk/custom-routes/main/My_Bypass_Russia_XrayRelay.json`
 
@@ -125,11 +129,11 @@ First match wins. Tiers, top to bottom:
 | 2b | Relay-only `block` overrides | `relay_rules.json` → `block` | `relay-sec-override-block-N` |
 | 3 | Deployment-specific exclusions (entry/exit/management) | Your private `--local` file | `local-excl-N` |
 | 4 | Force-foreign exceptions | `relay_rules.json` → `force_foreign` | `relay-force-foreign-N` |
-| 5 | Domestic/direct exceptions | `relay_rules.json` → `direct`, then `custom_rules.json` in source order | `relay-direct-override-N`, `relay-custom-N` |
+| 5 | Domestic/direct exceptions | `relay_rules.json` → `direct`, then the rules selected by `rules/relay.json` | `relay-direct-override-N`, `relay-custom-N` |
 | 6 | Upstream domestic geo/domain rules | Upstream `Bypass_Russia` | `relay-upstream-N` |
 | 7 | TCP/UDP catch-all → `foreign` | Generated, fixed | `relay-catchall` |
 
-`custom_rules.json` rules keep their source order and their own outbound (a `proxy` or `block` rule there is
+Rules selected by `rules/relay.json` keep their source order and their own outbound (a `proxy` or `block` rule there is
 converted too). Custom rules come before all upstream rules, which differs slightly from Throne, where
 upstream rules that precede the geo rule stay in front; none of those survive the relay conversion anyway.
 
@@ -301,7 +305,7 @@ sets the outbound), `domain_strategy`, `acknowledged.rule_sets`, `acknowledged.f
    dummy UUID → `freedom` → marker server F); all DNS answers come from a static table with a catch-all and a dead loopback
    server, so nothing resolves or connects outside the machine. For each case the verdict needs **two independent proofs**: the relay's
    routing log (`Hit route rule: [rule] … detour [outbound]`) and the data actually arriving at the expected marker (or at none
-   for a block), so an unreachable outbound can never pass as a block. Artifact mode derives its cases from `custom_rules.json` (sing-box
+   for a block), so an unreachable outbound can never pass as a block. Artifact mode derives its cases from the ordered rules in `rules/relay.json` (sing-box
    semantics, not from the artifact), from `NON_PUBLIC_CIDRS` (first/second/middle/last address of every range, including special
    addresses `0.0.0.0`, multicast, broadcast, `::`, `::1`, plus IPv4-mapped ones), from samples read out of the real `geoip.dat` /
    `geosite.dat`, and from relay-only overrides where present. Both modes also kill the only exit and require the blackhole fallback

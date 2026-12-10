@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge upstream Throne "Bypass_Russia" route profile with custom_rules.json.
+"""Merge upstream Throne "Bypass_Russia" route profile with rules/client.json.
 
 Output: My_Bypass_Russia (same throne://route/<base64> format as upstream),
 to be used as the Fetch URL in Throne.
@@ -8,6 +8,8 @@ import base64
 import json
 import sys
 import urllib.request
+
+from rule_sources import load_rules
 
 UPSTREAM = "https://raw.githubusercontent.com/throneproj/routeprofiles/profile/Bypass_Russia"
 PREFIX = "throne://route/"
@@ -36,10 +38,7 @@ def main() -> int:
         print("Unexpected upstream format, aborting", file=sys.stderr)
         return 1
 
-    custom = json.load(open("custom_rules.json", encoding="utf-8"))
-    if not isinstance(custom, list) or not all(isinstance(r, dict) for r in custom):
-        print("custom_rules.json must be a JSON list of rule objects", file=sys.stderr)
-        return 1
+    custom = load_rules("client")
     for i, r in enumerate(custom, 1):
         r.setdefault("type", "custom")
         r.setdefault("action", "route")

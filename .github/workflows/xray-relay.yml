@@ -12,7 +12,8 @@ on:
       - install_xray_relay.py
       - validate_xray_relay.py
       - relay_rules.json
-      - custom_rules.json
+      - rules/**
+      - rule_sources.py
       - xray_pins.json
       - tests/**
       - .github/workflows/xray-relay.yml
